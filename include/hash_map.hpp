@@ -33,6 +33,10 @@ class hash_map {
         std::size_t entry_count = 0;
 
     public:
+        using key_type = Key;
+        using mapped_type = Value;
+        using value_type = std::pair<const Key, Value>;
+
         explicit hash_map(std::size_t capacity = 8, Hash hash = Hash{}, KeyEqual key_equal = KeyEqual{});
 
         hash_map(const hash_map& other)

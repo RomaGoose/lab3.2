@@ -8,9 +8,13 @@ alias rd := run-debug
 alias rr := run-release
 alias td := test-debug
 alias tr := test-release
+alias clang := compile-commands
 
-build-debug:
+compile-commands:
     cmake -S . -B build/debug -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
+    @if [ ! -e compile_commands.json ] && [ ! -L compile_commands.json ]; then ln -s build/debug/compile_commands.json compile_commands.json; fi
+
+build-debug: compile-commands
     cmake --build build/debug
 
 build-release:
