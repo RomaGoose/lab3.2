@@ -1,0 +1,3 @@
+[submodule "sequence"]
+	path = libs/sequence
+	url = ../lab2.2.git

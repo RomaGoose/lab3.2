@@ -21,7 +21,10 @@ if(BUILD_TESTING)
 
     add_executable(vfs_tests
         tests/build_test.cpp
+        tests/hash_map_test.cpp
     )
+    target_include_directories(vfs_tests PRIVATE include)
+    target_include_directories(vfs_tests SYSTEM PRIVATE libs/sequence/include)
     target_link_libraries(vfs_tests PRIVATE GTest::gtest_main)
 
     include(GoogleTest)

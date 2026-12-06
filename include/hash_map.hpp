@@ -1,0 +1,271 @@
+#pragma once
+
+#include "array_sequence.hpp"
+#include "list_sequence.hpp"
+
+#include <cstddef>
+#include <functional>
+#include <optional>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
+
+template<class Key, class Value, class Hash = std::hash<Key>,
+         class KeyEqual = std::equal_to<Key>>
+class hash_map {
+    private:
+        struct entry {
+            const Key key;
+            Value value;
+
+            template<class K, class... Args>
+            entry(K&& key, Args&&... args);
+        };
+
+        using bucket = list_sequence<entry>;
+
+        static constexpr bool copyable =
+            std::is_copy_constructible_v<Hash> && std::is_copy_constructible_v<KeyEqual>;
+
+        Hash hash;
+        KeyEqual key_equal;
+        array_sequence<bucket> buckets;
+        std::size_t entry_count = 0;
+
+    public:
+        explicit hash_map(std::size_t capacity = 8, Hash hash = Hash{}, KeyEqual key_equal = KeyEqual{});
+
+        hash_map(const hash_map& other)
+            requires copyable && std::is_copy_constructible_v<entry>;
+        hash_map(hash_map&& other) requires (copyable);
+        hash_map& operator=(hash_map other) noexcept
+            requires std::is_nothrow_swappable_v<Hash> && std::is_nothrow_swappable_v<KeyEqual>;
+
+        std::size_t size() const noexcept;
+        std::size_t capacity() const noexcept;
+
+        bool contains(const Key& key) const;
+        std::optional<std::reference_wrapper<Value>> find(const Key& key);
+        std::optional<std::reference_wrapper<const Value>> find(const Key& key) const;
+        Value& at(const Key& key);
+        const Value& at(const Key& key) const;
+
+        template<class K, class V>
+        bool add(K&& key, V&& value);
+
+        template<class... Args>
+        std::pair<Value&, bool> try_emplace(const Key& key, Args&&... args);
+
+        template<class... Args>
+        std::pair<Value&, bool> try_emplace(Key&& key, Args&&... args);
+
+        bool remove(const Key& key);
+
+        template<class Visitor>
+            requires std::is_invocable_v<Visitor&, const Key&, const Value&>
+        void for_each(Visitor&& visitor) const;
+
+    private:
+        std::size_t bucket_index(const Key& key) const;
+
+        template<class Bucket>
+        auto find_entry(Bucket& chain, const Key& key) const;
+
+        template<class Bucket>
+        auto find_value(Bucket& chain, const Key& key) const;
+
+        template<class K, class... Args>
+        std::pair<Value&, bool> emplace_entry(K&& key, Args&&... args);
+};
+
+template<class Key, class Value, class Hash, class KeyEqual>
+template<class K, class... Args>
+hash_map<Key, Value, Hash, KeyEqual>::entry::entry(K&& key, Args&&... args)
+    : key(std::forward<K>(key)), value(std::forward<Args>(args)...) {}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+hash_map<Key, Value, Hash, KeyEqual>::hash_map(
+    std::size_t capacity, Hash hash, KeyEqual key_equal
+) : hash(std::move(hash)), key_equal(std::move(key_equal)), buckets(capacity) {
+    if (capacity == 0) throw std::invalid_argument("hash_map capacity must be positive");
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+hash_map<Key, Value, Hash, KeyEqual>::hash_map(const hash_map& other)
+    requires copyable && std::is_copy_constructible_v<entry>
+    : hash(other.hash), key_equal(other.key_equal), buckets(other.capacity()),
+      entry_count(other.entry_count) {
+
+    for (std::size_t index = 0; index < capacity(); ++index) {
+        for (const auto& [key, value] : other.buckets[index]) {
+            buckets[index].emplace_back(key, value);
+        }
+    }
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+hash_map<Key, Value, Hash, KeyEqual>::hash_map(hash_map&& other)
+    requires (copyable)
+    : hash(other.hash), key_equal(other.key_equal), buckets(1) {
+
+    buckets.swap(other.buckets);
+    entry_count = std::exchange(other.entry_count, 0);
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+hash_map<Key, Value, Hash, KeyEqual>&
+hash_map<Key, Value, Hash, KeyEqual>::operator=(hash_map other) noexcept
+    requires std::is_nothrow_swappable_v<Hash> && std::is_nothrow_swappable_v<KeyEqual> {
+
+    using std::swap;
+    swap(hash, other.hash);
+    swap(key_equal, other.key_equal);
+    buckets.swap(other.buckets);
+    swap(entry_count, other.entry_count);
+
+    return *this;
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+std::size_t hash_map<Key, Value, Hash, KeyEqual>::size() const noexcept {
+
+    return entry_count;
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+std::size_t hash_map<Key, Value, Hash, KeyEqual>::capacity() const noexcept {
+
+    return buckets.size();
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+bool hash_map<Key, Value, Hash, KeyEqual>::contains(const Key& key) const {
+
+    return find(key).has_value();
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+std::optional<std::reference_wrapper<Value>>
+hash_map<Key, Value, Hash, KeyEqual>::find(const Key& key) {
+
+    return find_value(buckets[bucket_index(key)], key);
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+std::optional<std::reference_wrapper<const Value>>
+hash_map<Key, Value, Hash, KeyEqual>::find(const Key& key) const {
+
+    return find_value(buckets[bucket_index(key)], key);
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+Value& hash_map<Key, Value, Hash, KeyEqual>::at(const Key& key) {
+
+    auto found = find(key);
+    if (found) return found->get();
+
+    throw std::out_of_range("hash_map key not found");
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+const Value& hash_map<Key, Value, Hash, KeyEqual>::at(const Key& key) const {
+
+    auto found = find(key);
+    if (found) return found->get();
+
+    throw std::out_of_range("hash_map key not found");
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+template<class K, class V>
+bool hash_map<Key, Value, Hash, KeyEqual>::add(K&& key, V&& value) {
+
+    return try_emplace(std::forward<K>(key), std::forward<V>(value)).second;
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+template<class... Args>
+std::pair<Value&, bool> hash_map<Key, Value, Hash, KeyEqual>::try_emplace(
+    const Key& key, Args&&... args
+) {
+
+    return emplace_entry(key, std::forward<Args>(args)...);
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+template<class... Args>
+std::pair<Value&, bool> hash_map<Key, Value, Hash, KeyEqual>::try_emplace(
+    Key&& key, Args&&... args
+) {
+
+    return emplace_entry(std::move(key), std::forward<Args>(args)...);
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+template<class K, class... Args>
+std::pair<Value&, bool> hash_map<Key, Value, Hash, KeyEqual>::emplace_entry(
+    K&& key, Args&&... args
+) {
+
+    auto& chain = buckets[bucket_index(key)];
+    auto found = find_entry(chain, key);
+    if (found != chain.end()) return {(*found).value, false};
+
+    auto& added = chain.emplace_back(std::forward<K>(key), std::forward<Args>(args)...);
+    ++entry_count;
+
+    return {added.value, true};
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+template<class Bucket>
+auto hash_map<Key, Value, Hash, KeyEqual>::find_entry(Bucket& chain, const Key& key) const {
+
+    auto position = chain.begin();
+    const auto end = chain.end();
+    while (position != end && !key_equal((*position).key, key)) {
+        ++position;
+    }
+
+    return position;
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+bool hash_map<Key, Value, Hash, KeyEqual>::remove(const Key& key) {
+
+    auto& chain = buckets[bucket_index(key)];
+    auto found = find_entry(chain, key);
+    if (found == chain.end()) return false;
+
+    chain.remove(found);
+    --entry_count;
+
+    return true;
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+template<class Visitor>
+    requires std::is_invocable_v<Visitor&, const Key&, const Value&>
+void hash_map<Key, Value, Hash, KeyEqual>::for_each(Visitor&& visitor) const {
+
+    for (const auto& chain : buckets) {
+        for (const auto& [key, value] : chain) {
+            std::invoke(visitor, key, value);
+        }
+    }
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+std::size_t hash_map<Key, Value, Hash, KeyEqual>::bucket_index(const Key& key) const {
+
+    return hash(key) % capacity();
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+template<class Bucket>
+auto hash_map<Key, Value, Hash, KeyEqual>::find_value(Bucket& chain, const Key& key) const {
+
+    auto found = find_entry(chain, key);
+
+    return found == chain.end() ? std::nullopt : std::optional{std::ref((*found).value)};
+}
