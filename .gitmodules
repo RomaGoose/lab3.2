@@ -1,3 +1,6 @@
 [submodule "sequence"]
 	path = libs/sequence
 	url = ../lab2.2.git
+[submodule "avl_tree"]
+	path = libs/avl_tree
+	url = ../lab3.1.git
