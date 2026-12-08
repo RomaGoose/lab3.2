@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include "array_sequence.hpp"
@@ -5,6 +6,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <type_traits>
@@ -30,6 +32,7 @@ class hash_map {
         Hash hash;
         KeyEqual key_equal;
         array_sequence<bucket> buckets;
+        std::size_t minimum_capacity;
         std::size_t entry_count = 0;
 
     public:
@@ -70,7 +73,14 @@ class hash_map {
         void for_each(Visitor&& visitor) const;
 
     private:
+        std::size_t hash_key(const Key& key) const;
         std::size_t bucket_index(const Key& key) const;
+        array_sequence<std::size_t> find_destinations(
+            std::size_t new_capacity, const entry* excluded = nullptr
+        ) const;
+        void redistribute_into(
+            array_sequence<bucket>& replacement, const array_sequence<std::size_t>& destinations
+        );
 
         template<class Bucket>
         auto find_entry(Bucket& chain, const Key& key) const;
@@ -90,7 +100,8 @@ hash_map<Key, Value, Hash, KeyEqual>::entry::entry(K&& key, Args&&... args)
 template<class Key, class Value, class Hash, class KeyEqual>
 hash_map<Key, Value, Hash, KeyEqual>::hash_map(
     std::size_t capacity, Hash hash, KeyEqual key_equal
-) : hash(std::move(hash)), key_equal(std::move(key_equal)), buckets(capacity) {
+) : hash(std::move(hash)), key_equal(std::move(key_equal)), buckets(capacity),
+    minimum_capacity(capacity) {
     if (capacity == 0) throw std::invalid_argument("hash_map capacity must be positive");
 }
 
@@ -98,7 +109,7 @@ template<class Key, class Value, class Hash, class KeyEqual>
 hash_map<Key, Value, Hash, KeyEqual>::hash_map(const hash_map& other)
     requires copyable && std::is_copy_constructible_v<entry>
     : hash(other.hash), key_equal(other.key_equal), buckets(other.capacity()),
-      entry_count(other.entry_count) {
+      minimum_capacity(other.minimum_capacity), entry_count(other.entry_count) {
 
     for (std::size_t index = 0; index < capacity(); ++index) {
         for (const auto& [key, value] : other.buckets[index]) {
@@ -110,7 +121,8 @@ hash_map<Key, Value, Hash, KeyEqual>::hash_map(const hash_map& other)
 template<class Key, class Value, class Hash, class KeyEqual>
 hash_map<Key, Value, Hash, KeyEqual>::hash_map(hash_map&& other)
     requires (copyable)
-    : hash(other.hash), key_equal(other.key_equal), buckets(1) {
+    : hash(other.hash), key_equal(other.key_equal), buckets(other.minimum_capacity),
+      minimum_capacity(other.minimum_capacity) {
 
     buckets.swap(other.buckets);
     entry_count = std::exchange(other.entry_count, 0);
@@ -125,6 +137,7 @@ hash_map<Key, Value, Hash, KeyEqual>::operator=(hash_map other) noexcept
     swap(hash, other.hash);
     swap(key_equal, other.key_equal);
     buckets.swap(other.buckets);
+    swap(minimum_capacity, other.minimum_capacity);
     swap(entry_count, other.entry_count);
 
     return *this;
@@ -211,11 +224,28 @@ std::pair<Value&, bool> hash_map<Key, Value, Hash, KeyEqual>::emplace_entry(
     K&& key, Args&&... args
 ) {
 
-    auto& chain = buckets[bucket_index(key)];
+    const std::size_t key_hash = hash_key(key);
+    auto& chain = buckets[key_hash % capacity()];
     auto found = find_entry(chain, key);
     if (found != chain.end()) return {(*found).value, false};
 
-    auto& added = chain.emplace_back(std::forward<K>(key), std::forward<Args>(args)...);
+    if (entry_count < capacity() - 1) {
+        auto& added = chain.emplace_back(std::forward<K>(key), std::forward<Args>(args)...);
+        ++entry_count;
+
+        return {added.value, true};
+    }
+
+    if (capacity() > std::numeric_limits<std::size_t>::max() / 2) {
+        throw std::length_error("hash_map capacity cannot be doubled");
+    }
+
+    array_sequence<bucket> replacement(capacity() * 2);
+    auto& added = replacement[key_hash % replacement.size()].emplace_back(
+        std::forward<K>(key), std::forward<Args>(args)...
+    );
+    redistribute_into(replacement, find_destinations(replacement.size()));
+    buckets.swap(replacement);
     ++entry_count;
 
     return {added.value, true};
@@ -241,7 +271,16 @@ bool hash_map<Key, Value, Hash, KeyEqual>::remove(const Key& key) {
     auto found = find_entry(chain, key);
     if (found == chain.end()) return false;
 
-    chain.remove(found);
+    if (capacity() > minimum_capacity && entry_count - 1 <= capacity() / 4) {
+        array_sequence<bucket> replacement(capacity() / 2);
+        auto destinations = find_destinations(replacement.size(), &*found);
+
+        chain.remove(found);
+        redistribute_into(replacement, destinations);
+        buckets.swap(replacement);
+    } else {
+        chain.remove(found);
+    }
     --entry_count;
 
     return true;
@@ -260,9 +299,15 @@ void hash_map<Key, Value, Hash, KeyEqual>::for_each(Visitor&& visitor) const {
 }
 
 template<class Key, class Value, class Hash, class KeyEqual>
+std::size_t hash_map<Key, Value, Hash, KeyEqual>::hash_key(const Key& key) const {
+
+    return hash(key);
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
 std::size_t hash_map<Key, Value, Hash, KeyEqual>::bucket_index(const Key& key) const {
 
-    return hash(key) % capacity();
+    return hash_key(key) % capacity();
 }
 
 template<class Key, class Value, class Hash, class KeyEqual>
@@ -272,4 +317,38 @@ auto hash_map<Key, Value, Hash, KeyEqual>::find_value(Bucket& chain, const Key& 
     auto found = find_entry(chain, key);
 
     return found == chain.end() ? std::nullopt : std::optional{std::ref((*found).value)};
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+array_sequence<std::size_t> hash_map<Key, Value, Hash, KeyEqual>::find_destinations(
+    std::size_t new_capacity, const entry* excluded
+) const {
+
+    array_sequence<std::size_t> destinations(entry_count - (excluded != nullptr));
+    std::size_t next_destination = 0;
+    for (const auto& chain : buckets) {
+        for (const auto& item : chain) {
+            if (&item == excluded) continue;
+
+            destinations[next_destination++] = hash_key(item.key) % new_capacity;
+        }
+    }
+
+    return destinations;
+}
+
+template<class Key, class Value, class Hash, class KeyEqual>
+void hash_map<Key, Value, Hash, KeyEqual>::redistribute_into(
+    array_sequence<bucket>& replacement, const array_sequence<std::size_t>& destinations
+) {
+
+    std::size_t next_destination = 0;
+    for (auto& chain : buckets) {
+        auto position = chain.begin();
+        while (position != chain.end()) {
+            auto current = position++;
+            auto& target = replacement[destinations[next_destination++]];
+            target.splice(target.end(), chain, current);
+        }
+    }
 }
