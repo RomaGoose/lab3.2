@@ -31,6 +31,7 @@ if(BUILD_TESTING)
     add_executable(vfs_tests
         tests/dictionary_test.cpp
         tests/hash_map_test.cpp
+        tests/name_index_test.cpp
         tests/virtual_file_system_test.cpp
     )
     target_include_directories(vfs_tests PRIVATE include)
