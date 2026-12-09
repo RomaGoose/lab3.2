@@ -1,0 +1,55 @@
+name: Сборка и тестирование
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.profile }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: Debug
+            recipe: td
+          - profile: Release
+            recipe: tr
+    env:
+      CXX: g++
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_COMPILERCHECK: content
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Установка инструментов сборки
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake just libgtest-dev ccache
+
+      - name: Версия GCC
+        id: gcc
+        run: echo "version=$(g++ -dumpfullversion)" >> "$GITHUB_OUTPUT"
+
+      - name: Кеш компилятора
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ccache
+          key: ccache-ubuntu-24.04-${{ runner.arch }}-gcc-${{ steps.gcc.outputs.version }}-${{ matrix.profile }}-${{ github.sha }}
+          restore-keys: ccache-ubuntu-24.04-${{ runner.arch }}-gcc-${{ steps.gcc.outputs.version }}-${{ matrix.profile }}-
+
+      - name: Сборка и тестирование
+        run: |
+          ccache --zero-stats
+          just ${{ matrix.recipe }}
+
+      - name: Статистика кеша
+        run: ccache --show-stats

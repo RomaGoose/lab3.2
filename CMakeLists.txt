@@ -45,4 +45,8 @@ if(BUILD_TESTING)
     gtest_discover_tests(vfs_tests)
 
     add_test(NAME vfs_lab_starts COMMAND vfs_lab)
+    set_tests_properties(vfs_lab_starts PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        TIMEOUT 10
+    )
 endif()
