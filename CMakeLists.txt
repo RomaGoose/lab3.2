@@ -11,9 +11,18 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
+add_library(vfs_hierarchy STATIC
+    src/virtual_file_system.cpp
+)
+target_include_directories(vfs_hierarchy PUBLIC include)
+target_include_directories(vfs_hierarchy SYSTEM PUBLIC libs/sequence/include)
+
 add_executable(vfs_lab
     main.cpp
 )
+target_link_libraries(vfs_lab PRIVATE vfs_hierarchy)
+
+
 
 include(CTest)
 if(BUILD_TESTING)
@@ -22,13 +31,14 @@ if(BUILD_TESTING)
     add_executable(vfs_tests
         tests/dictionary_test.cpp
         tests/hash_map_test.cpp
+        tests/virtual_file_system_test.cpp
     )
     target_include_directories(vfs_tests PRIVATE include)
     target_include_directories(vfs_tests SYSTEM PRIVATE
         libs/avl_tree/include
         libs/sequence/include
     )
-    target_link_libraries(vfs_tests PRIVATE GTest::gtest_main)
+    target_link_libraries(vfs_tests PRIVATE GTest::gtest_main vfs_hierarchy)
 
     include(GoogleTest)
     gtest_discover_tests(vfs_tests)
