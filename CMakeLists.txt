@@ -15,7 +15,10 @@ add_library(vfs_hierarchy STATIC
     src/virtual_file_system.cpp
 )
 target_include_directories(vfs_hierarchy PUBLIC include)
-target_include_directories(vfs_hierarchy SYSTEM PUBLIC libs/sequence/include)
+target_include_directories(vfs_hierarchy SYSTEM PUBLIC
+    libs/avl_tree/include
+    libs/sequence/include
+)
 
 add_executable(vfs_lab
     main.cpp

@@ -34,6 +34,8 @@ class name_index {
         void add(const std::string& key, inode_id id);
         bool remove(const std::string& key, inode_id id);
 
+        std::size_t capacity() const requires requires(const D& d) { d.capacity(); };
+
         array_sequence<inode_id> find_exact(const std::string& key) const;
         array_sequence<inode_id> find_prefix(const std::string& prefix) const;
 
@@ -74,6 +76,12 @@ bool name_index<D>::remove(const std::string& key, inode_id id) {
     }
 
     return false;
+}
+
+template<dictionary D>
+std::size_t name_index<D>::capacity() const requires requires(const D& d) { d.capacity(); } {
+
+    return entries.capacity();
 }
 
 template<dictionary D>
