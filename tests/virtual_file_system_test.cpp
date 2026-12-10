@@ -522,3 +522,92 @@ TEST(virtual_file_system_test, rejects_rebinding_a_directory) {
 
     EXPECT_EQ(hierarchy.rebind(source, __FILE__), std::unexpected(vfs_error::not_a_file));
 }
+
+TEST(virtual_file_system_test, completes_absolute_path_from_root) {
+
+    virtual_file_system hierarchy;
+    auto source = hierarchy.create_directory(hierarchy.root_id, "src").value();
+    ASSERT_TRUE(hierarchy.attach_file(source, "main.cpp", __FILE__));
+    ASSERT_TRUE(hierarchy.attach_file(source, "test.cpp", __FILE__));
+
+    auto completions = hierarchy.complete_path("/src/ma", source);
+
+    ASSERT_TRUE(completions);
+    ASSERT_EQ(completions->size(), 1u);
+    EXPECT_EQ((*completions)[0], "/src/main.cpp");
+}
+
+TEST(virtual_file_system_test, completes_relative_path_in_the_selected_branch) {
+
+    virtual_file_system hierarchy;
+    auto source = hierarchy.create_directory(hierarchy.root_id, "src").value();
+    auto tests = hierarchy.create_directory(hierarchy.root_id, "tests").value();
+    auto source_headers = hierarchy.create_directory(source, "include").value();
+    auto test_headers = hierarchy.create_directory(tests, "include").value();
+    ASSERT_TRUE(hierarchy.attach_file(source_headers, "mock.hpp", __FILE__));
+    ASSERT_TRUE(hierarchy.attach_file(test_headers, "main.hpp", __FILE__));
+
+    auto completions = hierarchy.complete_path("./include/m", tests);
+
+    ASSERT_TRUE(completions);
+    ASSERT_EQ(completions->size(), 1u);
+    EXPECT_EQ((*completions)[0], "./include/main.hpp");
+}
+
+TEST(virtual_file_system_test, completes_directory_with_trailing_slash) {
+
+    virtual_file_system hierarchy;
+    auto source = hierarchy.create_directory(hierarchy.root_id, "src").value();
+    ASSERT_TRUE(hierarchy.create_directory(source, "include"));
+
+    auto completions = hierarchy.complete_path("../src/in", source);
+
+    ASSERT_TRUE(completions);
+    ASSERT_EQ(completions->size(), 1u);
+    EXPECT_EQ((*completions)[0], "../src/include/");
+}
+
+TEST(virtual_file_system_test, completes_empty_component_with_all_immediate_children) {
+
+    virtual_file_system hierarchy;
+    auto source = hierarchy.create_directory(hierarchy.root_id, "src").value();
+    auto headers = hierarchy.create_directory(source, "include").value();
+    ASSERT_TRUE(hierarchy.attach_file(source, "main.cpp", __FILE__));
+    ASSERT_TRUE(hierarchy.attach_file(headers, "main.hpp", __FILE__));
+
+    auto completions = hierarchy.complete_path("/src/");
+    array_sequence<std::string> expected{"/src/include/", "/src/main.cpp"};
+
+    ASSERT_TRUE(completions);
+    EXPECT_TRUE(std::is_permutation(
+        completions->begin(), completions->end(), expected.begin(), expected.end()
+    ));
+}
+
+TEST(virtual_file_system_test, returns_no_completions_for_unmatched_child_prefix) {
+
+    virtual_file_system hierarchy;
+    auto source = hierarchy.create_directory(hierarchy.root_id, "src").value();
+    ASSERT_TRUE(hierarchy.attach_file(source, "Main.cpp", __FILE__));
+
+    auto completions = hierarchy.complete_path("main", source);
+
+    ASSERT_TRUE(completions);
+    EXPECT_EQ(completions->size(), 0u);
+}
+
+TEST(virtual_file_system_test, reports_path_not_found_when_completing_unknown_parent) {
+
+    virtual_file_system hierarchy;
+
+    EXPECT_EQ(hierarchy.complete_path("/missing/ma"), std::unexpected(vfs_error::path_not_found));
+}
+
+TEST(virtual_file_system_test, reports_not_a_directory_when_completing_inside_file) {
+
+    virtual_file_system hierarchy;
+    ASSERT_TRUE(hierarchy.attach_file(hierarchy.root_id, "main.cpp", __FILE__));
+
+    EXPECT_EQ(hierarchy.complete_path("/main.cpp/child"),
+              std::unexpected(vfs_error::not_a_directory));
+}

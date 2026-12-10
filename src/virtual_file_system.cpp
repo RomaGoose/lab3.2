@@ -197,6 +197,35 @@ std::expected<inode_id, vfs_error> virtual_file_system::resolve(
     }
 }
 
+std::expected<array_sequence<std::string>, vfs_error> virtual_file_system::complete_path(
+    std::string_view path, inode_id start
+) const {
+
+    auto separator = path.rfind('/');
+    auto prefix_start = separator == std::string_view::npos ? 0 : separator + 1;
+    auto directory_path = path.substr(0, prefix_start);
+    auto name_prefix = path.substr(prefix_start);
+
+    auto directory_id = resolve(directory_path, start);
+    if (!directory_id) return std::unexpected(directory_id.error());
+
+    const auto& children = std::get<directory_entries>(inodes[*directory_id]->contents);
+    array_sequence<std::string> completions;
+    children.for_each([&](const std::string& name, inode_id child_id) {
+        if (!name.starts_with(name_prefix)) return;
+
+        std::string completion(directory_path);
+        completion += name;
+        if (std::holds_alternative<directory_entries>(inodes[child_id]->contents)) {
+            completion += '/';
+        }
+
+        completions.append(std::move(completion));
+    });
+
+    return completions;
+}
+
 std::expected<std::string, vfs_error> virtual_file_system::full_path(inode_id id) const {
 
     auto checked = check_inode(id);

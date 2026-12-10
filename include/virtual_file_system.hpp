@@ -64,6 +64,9 @@ class virtual_file_system {
         [[nodiscard]] std::expected<inode_id, vfs_error> resolve(
             std::string_view path, inode_id start = root_id
         ) const;
+        [[nodiscard]] std::expected<array_sequence<std::string>, vfs_error> complete_path(
+            std::string_view path, inode_id start = root_id
+        ) const;
         [[nodiscard]] std::expected<std::string, vfs_error> full_path(inode_id id) const;
 
         [[nodiscard]] const avl_name_index& avl_index() const noexcept;
