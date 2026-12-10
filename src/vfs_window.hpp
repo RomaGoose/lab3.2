@@ -4,6 +4,9 @@
 
 #include <QMainWindow>
 
+#include <memory>
+
+class QComboBox;
 class QLabel;
 class QPushButton;
 class QTreeWidget;
@@ -11,8 +14,11 @@ class QTreeWidgetItem;
 
 class vfs_window : public QMainWindow {
     private:
-        virtual_file_system file_system;
+        virtual_file_system manual_file_system;
+        std::unique_ptr<virtual_file_system> demo_file_system;
+        virtual_file_system* file_system = &manual_file_system;
         inode_id current_directory = virtual_file_system::root_id;
+        QComboBox* mode_selector;
         QLabel* current_path;
         QTreeWidget* tree;
         QPushButton* create_button;
@@ -27,6 +33,9 @@ class vfs_window : public QMainWindow {
 
     private:
         bool eventFilter(QObject* watched, QEvent* event) override;
+        void switch_file_system(int index);
+        void generate_demo_tree();
+        void show_file_system(virtual_file_system& selected_file_system);
         void enter_selected_directory();
         void go_to_parent();
         void update_current_path();

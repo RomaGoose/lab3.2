@@ -1,5 +1,8 @@
 #include "vfs_window.hpp"
 
+#include "workload_generator.hpp"
+
+#include <QComboBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -10,6 +13,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSet>
+#include <QSignalBlocker>
 #include <QStatusBar>
 #include <QStyle>
 #include <QTreeWidget>
@@ -18,6 +22,36 @@
 #include <QVBoxLayout>
 
 namespace {
+
+const std::filesystem::path project_directory = QString::fromUtf8(VFS_PROJECT_DIR).toStdU16String();
+
+QString display_path(const std::filesystem::path& path) {
+
+    auto relative_path = path.lexically_normal().lexically_relative(project_directory);
+    if (!relative_path.empty() && *relative_path.begin() != "..") {
+        return QString::fromStdU16String(relative_path.generic_u16string());
+    }
+
+    return QString::fromStdU16String(path.u16string());
+}
+
+std::expected<std::unique_ptr<virtual_file_system>, vfs_error> make_demo_file_system(
+    std::size_t entry_count
+) {
+
+    auto demo = std::make_unique<virtual_file_system>();
+    auto workload = generate_workload({.entry_count = entry_count, .seed = 42, .sample_limit = 0});
+    auto physical_path = project_directory / "this/is/demo";
+
+    for (const auto& entry : workload.entries) {
+        auto result = entry.is_directory
+            ? demo->create_directory(entry.parent_inode, entry.name)
+            : demo->attach_file(entry.parent_inode, entry.name, physical_path);
+        if (!result) return std::unexpected(result.error());
+    }
+
+    return demo;
+}
 
 QString error_message(vfs_error error) {
 
@@ -56,6 +90,15 @@ vfs_window::vfs_window() {
 
     auto* content = new QWidget(this);
     auto* layout = new QVBoxLayout(content);
+    auto* demo_controls = new QHBoxLayout;
+    mode_selector = new QComboBox(content);
+    mode_selector->addItem(QStringLiteral("Ручная ВФС"));
+    mode_selector->addItem(QStringLiteral("Демонстрационная ВФС"));
+    auto* generate_button = new QPushButton(QStringLiteral("Создать демодерево…"), content);
+    demo_controls->addWidget(mode_selector, 1);
+    demo_controls->addWidget(generate_button);
+    layout->addLayout(demo_controls);
+
     auto* actions = new QHBoxLayout;
     create_button = new QPushButton(QStringLiteral("Создать каталог"), content);
     attach_button = new QPushButton(QStringLiteral("Прикрепить файл"), content);
@@ -77,13 +120,16 @@ vfs_window::vfs_window() {
     layout->addWidget(current_path);
 
     tree = new QTreeWidget(content);
-    tree->setHeaderLabel(QStringLiteral("Виртуальное дерево"));
+    tree->setHeaderLabels({QStringLiteral("Виртуальное дерево"), QStringLiteral("Физический путь")});
+    tree->setColumnWidth(0, 340);
     tree->setSortingEnabled(true);
     tree->sortItems(0, Qt::AscendingOrder);
     tree->installEventFilter(this);
     layout->addWidget(tree);
     setCentralWidget(content);
 
+    connect(mode_selector, &QComboBox::currentIndexChanged, this, &vfs_window::switch_file_system);
+    connect(generate_button, &QPushButton::clicked, this, &vfs_window::generate_demo_tree);
     connect(create_button, &QPushButton::clicked, this, &vfs_window::create_directory);
     connect(attach_button, &QPushButton::clicked, this, &vfs_window::attach_file);
     connect(rebind_button, &QPushButton::clicked, this, &vfs_window::rebind_file);
@@ -120,6 +166,56 @@ bool vfs_window::eventFilter(QObject* watched, QEvent* event) {
     }
 }
 
+void vfs_window::switch_file_system(int index) {
+
+    if (index == 1 && !demo_file_system) {
+        generate_demo_tree();
+        if (!demo_file_system) {
+            QSignalBlocker blocker(mode_selector);
+            mode_selector->setCurrentIndex(0);
+        }
+
+        return;
+    }
+
+    show_file_system(index == 0 ? manual_file_system : *demo_file_system);
+}
+
+void vfs_window::generate_demo_tree() {
+
+    auto prompt = demo_file_system
+        ? QStringLiteral("Число записей (файлы и каталоги). Новое демодерево заменит текущее.")
+        : QStringLiteral("Число записей (файлы и каталоги)");
+    bool accepted = false;
+    auto entry_count = QInputDialog::getInt(
+        this, QStringLiteral("Создать демодерево"), prompt, 40, 0, 10000, 1, &accepted
+    );
+    if (!accepted) return;
+
+    auto result = make_demo_file_system(static_cast<std::size_t>(entry_count));
+    if (!result) {
+        QMessageBox::warning(
+            this, QStringLiteral("Демонстрационная ВФС"),
+            QStringLiteral("Не удалось создать демодерево.\n%1").arg(error_message(result.error()))
+        );
+        return;
+    }
+
+    QSignalBlocker blocker(mode_selector);
+    mode_selector->setCurrentIndex(1);
+    show_file_system(**result);
+    demo_file_system = std::move(*result);
+}
+
+void vfs_window::show_file_system(virtual_file_system& selected_file_system) {
+
+    tree->clear();
+    file_system = &selected_file_system;
+    current_directory = virtual_file_system::root_id;
+    statusBar()->clearMessage();
+    refresh_tree(current_directory);
+}
+
 void vfs_window::enter_selected_directory() {
     auto* selected = tree->currentItem();
     if (!selected) return;
@@ -144,7 +240,7 @@ void vfs_window::go_to_parent() {
 
 void vfs_window::update_current_path() {
 
-    auto path = file_system.full_path(current_directory);
+    auto path = file_system->full_path(current_directory);
     current_path->setText(
         QStringLiteral("Текущий каталог — %1").arg(QString::fromStdString(path.value()))
     );
@@ -201,12 +297,18 @@ void vfs_window::add_children(QTreeWidgetItem* parent) {
     if (!children) return;
 
     children->for_each([&](const std::string& name, inode_id child_id) {
-        auto directory = std::holds_alternative<directory_entries>(entry(child_id).contents);
+        auto* physical_path = std::get_if<std::filesystem::path>(&entry(child_id).contents);
         auto* child = new QTreeWidgetItem(parent);
         child->setText(0, QString::fromStdString(name));
-        child->setIcon(0, style()->standardIcon(directory ? QStyle::SP_DirIcon : QStyle::SP_FileIcon));
+        child->setIcon(
+            0, style()->standardIcon(physical_path ? QStyle::SP_FileIcon : QStyle::SP_DirIcon)
+        );
         child->setData(0, Qt::UserRole, QVariant::fromValue<qulonglong>(child_id));
-        if (directory) add_children(child);
+        if (physical_path) {
+            child->setText(1, display_path(*physical_path));
+        } else {
+            add_children(child);
+        }
     });
 }
 
@@ -227,7 +329,7 @@ inode_id vfs_window::item_id(const QTreeWidgetItem& item) {
 
 const inode& vfs_window::entry(inode_id id) const {
 
-    return file_system.at(id).value().get();
+    return file_system->at(id).value().get();
 }
 
 void vfs_window::create_directory() {
@@ -240,7 +342,7 @@ void vfs_window::create_directory() {
     );
     if (!accepted) return;
 
-    auto result = file_system.create_directory(parent, name.toStdString());
+    auto result = file_system->create_directory(parent, name.toStdString());
     if (!result) return show_error(result.error());
 
     refresh_tree(*result);
@@ -259,7 +361,7 @@ void vfs_window::attach_file() {
     );
     if (!accepted) return;
 
-    auto result = file_system.attach_file(
+    auto result = file_system->attach_file(
         parent, name.toStdString(), physical_path.toStdU16String()
     );
     if (!result) return show_error(result.error());
@@ -269,13 +371,15 @@ void vfs_window::attach_file() {
 
 void vfs_window::rebind_file() {
 
-    auto id = item_id(*tree->currentItem());
+    auto* selected = tree->currentItem();
+    auto id = item_id(*selected);
     auto physical_path = QFileDialog::getOpenFileName(this, QStringLiteral("Перепривязать файл"));
     if (physical_path.isEmpty()) return;
 
-    auto result = file_system.rebind(id, physical_path.toStdU16String());
+    auto result = file_system->rebind(id, physical_path.toStdU16String());
     if (!result) return show_error(result.error());
 
+    selected->setText(1, display_path(std::get<std::filesystem::path>(entry(id).contents)));
     statusBar()->showMessage(QStringLiteral("Файл перепривязан."), 4000);
     tree->setFocus();
 }
@@ -290,7 +394,7 @@ void vfs_window::rename_entry() {
     );
     if (!accepted) return;
 
-    auto result = file_system.rename(id, name.toStdString());
+    auto result = file_system->rename(id, name.toStdString());
     if (!result) return show_error(result.error());
 
     refresh_tree(id);
@@ -307,14 +411,14 @@ void vfs_window::move_entry() {
     );
     if (!accepted) return;
 
-    auto destination = file_system.resolve(path.toStdString(), current_directory);
+    auto destination = file_system->resolve(path.toStdString(), current_directory);
     if (!destination) return show_error(destination.error());
 
-    auto result = file_system.move(id, *destination);
+    auto result = file_system->move(id, *destination);
     if (!result) return show_error(result.error());
 
     refresh_tree(id);
-    auto destination_path = QString::fromStdString(file_system.full_path(*destination).value());
+    auto destination_path = QString::fromStdString(file_system->full_path(*destination).value());
     statusBar()->showMessage(QStringLiteral("Запись перенесена в «%1».").arg(destination_path), 4000);
 }
 
@@ -325,7 +429,7 @@ void vfs_window::remove_entry() {
     auto parent = selected.parent;
     auto* children = std::get_if<directory_entries>(&selected.contents);
     if (children && children->size() != 0) {
-        auto path = QString::fromStdString(file_system.full_path(id).value());
+        auto path = QString::fromStdString(file_system->full_path(id).value());
         auto confirmed = QMessageBox::question(
             this, QStringLiteral("Удалить каталог"),
             QStringLiteral("Удалить каталог «%1» и все его виртуальные записи?").arg(path),
@@ -334,9 +438,9 @@ void vfs_window::remove_entry() {
         if (confirmed != QMessageBox::Yes) return;
     }
 
-    auto result = file_system.remove(id);
+    auto result = file_system->remove(id);
     if (!result) return show_error(result.error());
-    if (!file_system.at(current_directory)) current_directory = parent;
+    if (!file_system->at(current_directory)) current_directory = parent;
 
     refresh_tree(parent);
 }

@@ -32,7 +32,12 @@ add_executable(vfs_lab
     main.cpp
     src/vfs_window.cpp
 )
-target_link_libraries(vfs_lab PRIVATE Qt6::Widgets vfs_hierarchy)
+target_compile_definitions(vfs_lab PRIVATE VFS_PROJECT_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(vfs_lab PRIVATE
+    Qt6::Widgets
+    vfs_hierarchy
+    workload_generator
+)
 
 include(CTest)
 if(BUILD_TESTING)
