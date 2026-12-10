@@ -26,12 +26,13 @@ add_library(workload_generator
 target_include_directories(workload_generator PUBLIC include)
 target_include_directories(workload_generator SYSTEM PUBLIC libs/sequence/include)
 
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+
 add_executable(vfs_lab
     main.cpp
+    src/vfs_window.cpp
 )
-target_link_libraries(vfs_lab PRIVATE vfs_hierarchy)
-
-
+target_link_libraries(vfs_lab PRIVATE Qt6::Widgets vfs_hierarchy)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -58,7 +59,7 @@ if(BUILD_TESTING)
     include(GoogleTest)
     gtest_discover_tests(vfs_tests)
 
-    add_test(NAME vfs_lab_starts COMMAND vfs_lab)
+    add_test(NAME vfs_lab_starts COMMAND vfs_lab --smoke-test)
     set_tests_properties(vfs_lab_starts PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         TIMEOUT 10
