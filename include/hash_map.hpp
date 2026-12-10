@@ -224,7 +224,7 @@ std::pair<Value&, bool> hash_map<Key, Value, Hash, KeyEqual>::emplace_entry(
     K&& key, Args&&... args
 ) {
 
-    const std::size_t key_hash = hash_key(key);
+    std::size_t key_hash = hash_key(key);
     auto& chain = buckets[key_hash % capacity()];
     auto found = find_entry(chain, key);
     if (found != chain.end()) return {(*found).value, false};
@@ -256,7 +256,7 @@ template<class Bucket>
 auto hash_map<Key, Value, Hash, KeyEqual>::find_entry(Bucket& chain, const Key& key) const {
 
     auto position = chain.begin();
-    const auto end = chain.end();
+    auto end = chain.end();
     while (position != end && !key_equal((*position).key, key)) {
         ++position;
     }

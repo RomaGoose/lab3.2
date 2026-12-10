@@ -51,7 +51,7 @@ using hash_name_index = name_index<hash_map<std::string, name_index_detail::inde
 template<dictionary D>
 void name_index<D>::add(const std::string& key, inode_id id) {
 
-    const name_index_detail::indexed_inode inode{id};
+    name_index_detail::indexed_inode inode{id};
     auto [inodes, inserted] = entries.try_emplace(key, std::initializer_list{inode});
     if (!inserted) {
         inodes.append(inode);
@@ -87,7 +87,7 @@ std::size_t name_index<D>::capacity() const requires requires(const D& d) { d.ca
 template<dictionary D>
 array_sequence<inode_id> name_index<D>::find_exact(const std::string& key) const {
 
-    const auto found = entries.find(key);
+    auto found = entries.find(key);
     if (!found) return array_sequence<inode_id>(0);
 
     const auto& inodes = found->get();
