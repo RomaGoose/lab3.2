@@ -20,6 +20,12 @@ target_include_directories(vfs_hierarchy SYSTEM PUBLIC
     libs/sequence/include
 )
 
+add_library(workload_generator
+    src/workload_generator.cpp
+)
+target_include_directories(workload_generator PUBLIC include)
+target_include_directories(workload_generator SYSTEM PUBLIC libs/sequence/include)
+
 add_executable(vfs_lab
     main.cpp
 )
@@ -36,13 +42,18 @@ if(BUILD_TESTING)
         tests/hash_map_test.cpp
         tests/name_index_test.cpp
         tests/virtual_file_system_test.cpp
+        tests/workload_generator_test.cpp
     )
     target_include_directories(vfs_tests PRIVATE include)
     target_include_directories(vfs_tests SYSTEM PRIVATE
         libs/avl_tree/include
         libs/sequence/include
     )
-    target_link_libraries(vfs_tests PRIVATE GTest::gtest_main vfs_hierarchy)
+    target_link_libraries(vfs_tests PRIVATE
+        GTest::gtest_main
+        vfs_hierarchy
+        workload_generator
+    )
 
     include(GoogleTest)
     gtest_discover_tests(vfs_tests)
