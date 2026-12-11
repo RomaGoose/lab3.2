@@ -28,16 +28,21 @@ target_include_directories(workload_generator SYSTEM PUBLIC libs/sequence/includ
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
 
-add_executable(vfs_lab
-    main.cpp
+add_library(vfs_widgets STATIC
+    src/vfs_search.cpp
     src/vfs_window.cpp
 )
-target_compile_definitions(vfs_lab PRIVATE VFS_PROJECT_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(vfs_lab PRIVATE
+target_compile_definitions(vfs_widgets PRIVATE VFS_PROJECT_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(vfs_widgets PUBLIC
     Qt6::Widgets
     vfs_hierarchy
     workload_generator
 )
+
+add_executable(vfs_lab
+    main.cpp
+)
+target_link_libraries(vfs_lab PRIVATE vfs_widgets)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -63,6 +68,15 @@ if(BUILD_TESTING)
 
     include(GoogleTest)
     gtest_discover_tests(vfs_tests)
+
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(vfs_search_tests
+        tests/vfs_search_test.cpp
+    )
+    target_include_directories(vfs_search_tests PRIVATE src)
+    target_link_libraries(vfs_search_tests PRIVATE vfs_widgets Qt6::Test GTest::gtest)
+    add_test(NAME vfs_search_tests COMMAND vfs_search_tests)
+    set_tests_properties(vfs_search_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     add_test(NAME vfs_lab_starts COMMAND vfs_lab --smoke-test)
     set_tests_properties(vfs_lab_starts PROPERTIES

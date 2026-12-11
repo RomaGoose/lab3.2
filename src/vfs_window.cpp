@@ -10,10 +10,12 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSet>
 #include <QSignalBlocker>
+#include <QSplitter>
 #include <QStatusBar>
 #include <QStyle>
 #include <QTreeWidget>
@@ -92,6 +94,7 @@ vfs_window::vfs_window() {
     auto* layout = new QVBoxLayout(content);
     auto* demo_controls = new QHBoxLayout;
     mode_selector = new QComboBox(content);
+    mode_selector->setObjectName("file_system");
     mode_selector->addItem(QStringLiteral("Ручная ВФС"));
     mode_selector->addItem(QStringLiteral("Демонстрационная ВФС"));
     auto* generate_button = new QPushButton(QStringLiteral("Создать демодерево…"), content);
@@ -118,6 +121,7 @@ vfs_window::vfs_window() {
     current_path->setTextFormat(Qt::PlainText);
     current_path->setWordWrap(true);
     layout->addWidget(current_path);
+    add_path_input(layout);
 
     tree = new QTreeWidget(content);
     tree->setHeaderLabels({QStringLiteral("Виртуальное дерево"), QStringLiteral("Физический путь")});
@@ -126,7 +130,15 @@ vfs_window::vfs_window() {
     tree->sortItems(0, Qt::AscendingOrder);
     tree->installEventFilter(this);
     layout->addWidget(tree);
-    setCentralWidget(content);
+
+    auto* search_panel = new QWidget;
+    add_search_widgets(new QVBoxLayout(search_panel));
+
+    auto* splitter = new QSplitter(Qt::Vertical, this);
+    splitter->setChildrenCollapsible(false);
+    splitter->addWidget(content);
+    splitter->addWidget(search_panel);
+    setCentralWidget(splitter);
 
     connect(mode_selector, &QComboBox::currentIndexChanged, this, &vfs_window::switch_file_system);
     connect(generate_button, &QPushButton::clicked, this, &vfs_window::generate_demo_tree);
@@ -142,11 +154,19 @@ vfs_window::vfs_window() {
 }
 
 bool vfs_window::eventFilter(QObject* watched, QEvent* event) {
-    if (watched != tree || event->type() != QEvent::KeyPress) {
+    if (event->type() != QEvent::KeyPress) {
         return QMainWindow::eventFilter(watched, event);
     }
 
     auto* key_event = static_cast<QKeyEvent*>(event);
+    if (handle_path_key(watched, key_event->key())) return true;
+    if (watched == results && key_event->key() == Qt::Key_Space) {
+        auto* selected = results->currentItem();
+        if (selected) open_entry(selected->data(Qt::UserRole).toULongLong());
+        return true;
+    }
+    if (watched != tree) return QMainWindow::eventFilter(watched, event);
+
     switch (key_event->key()) {
     case Qt::Key_Space:
         if (auto* selected = tree->currentItem()) {
@@ -188,7 +208,7 @@ void vfs_window::generate_demo_tree() {
         : QStringLiteral("Число записей (файлы и каталоги)");
     bool accepted = false;
     auto entry_count = QInputDialog::getInt(
-        this, QStringLiteral("Создать демодерево"), prompt, 40, 0, 10000, 1, &accepted
+        this, QStringLiteral("Создать демодерево"), prompt, 40, 0, 1'000'000, 1, &accepted
     );
     if (!accepted) return;
 
@@ -209,6 +229,7 @@ void vfs_window::generate_demo_tree() {
 
 void vfs_window::show_file_system(virtual_file_system& selected_file_system) {
 
+    clear_search_results();
     tree->clear();
     file_system = &selected_file_system;
     current_directory = virtual_file_system::root_id;
@@ -288,6 +309,7 @@ void vfs_window::refresh_tree(inode_id selection) {
         if (id == selection) selected = *item;
     }
 
+    path_input->clear();
     select_item(selected);
     update_current_path();
 }
@@ -345,6 +367,7 @@ void vfs_window::create_directory() {
     auto result = file_system->create_directory(parent, name.toStdString());
     if (!result) return show_error(result.error());
 
+    clear_search_results();
     refresh_tree(*result);
 }
 
@@ -366,6 +389,7 @@ void vfs_window::attach_file() {
     );
     if (!result) return show_error(result.error());
 
+    clear_search_results();
     refresh_tree(*result);
 }
 
@@ -397,6 +421,7 @@ void vfs_window::rename_entry() {
     auto result = file_system->rename(id, name.toStdString());
     if (!result) return show_error(result.error());
 
+    clear_search_results();
     refresh_tree(id);
 }
 
@@ -417,6 +442,7 @@ void vfs_window::move_entry() {
     auto result = file_system->move(id, *destination);
     if (!result) return show_error(result.error());
 
+    clear_search_results();
     refresh_tree(id);
     auto destination_path = QString::fromStdString(file_system->full_path(*destination).value());
     statusBar()->showMessage(QStringLiteral("Запись перенесена в «%1».").arg(destination_path), 4000);
@@ -442,6 +468,7 @@ void vfs_window::remove_entry() {
     if (!result) return show_error(result.error());
     if (!file_system->at(current_directory)) current_directory = parent;
 
+    clear_search_results();
     refresh_tree(parent);
 }
 

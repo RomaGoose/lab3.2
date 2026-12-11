@@ -8,6 +8,10 @@
 
 class QComboBox;
 class QLabel;
+class QLineEdit;
+class QListWidget;
+class QMenu;
+class QVBoxLayout;
 class QPushButton;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -21,6 +25,13 @@ class vfs_window : public QMainWindow {
         QComboBox* mode_selector;
         QLabel* current_path;
         QTreeWidget* tree;
+        QLineEdit* path_input;
+        QMenu* completions;
+        QLineEdit* search_query;
+        QComboBox* index_selector;
+        QComboBox* search_mode;
+        QListWidget* results;
+        QLabel* search_status;
         QPushButton* create_button;
         QPushButton* attach_button;
         QPushButton* rebind_button;
@@ -46,6 +57,15 @@ class vfs_window : public QMainWindow {
         void select_item(QTreeWidgetItem* item);
         static inode_id item_id(const QTreeWidgetItem& item);
         const inode& entry(inode_id id) const;
+
+        void add_path_input(QVBoxLayout* layout);
+        void complete_path();
+        bool handle_path_key(QObject* watched, int key);
+
+        void add_search_widgets(QVBoxLayout* layout);
+        void run_search();
+        void clear_search_results();
+        void open_entry(inode_id id);
 
         void create_directory();
         void attach_file();
