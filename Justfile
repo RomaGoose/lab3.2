@@ -1,3 +1,5 @@
+set positional-arguments
+
 [private]
 default:
     @just --list
@@ -32,3 +34,6 @@ test-debug: build-debug
 
 test-release: build-release
     ctest --test-dir build/release --output-on-failure
+
+bench *args: build-release
+    @bash benchmarks/run.sh "$@"

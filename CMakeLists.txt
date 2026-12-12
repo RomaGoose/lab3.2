@@ -26,6 +26,17 @@ add_library(workload_generator
 target_include_directories(workload_generator PUBLIC include)
 target_include_directories(workload_generator SYSTEM PUBLIC libs/sequence/include)
 
+foreach(metric IN ITEMS times memory)
+    add_executable(index_${metric}
+        benchmarks/series.cpp
+        benchmarks/${metric}.cpp
+    )
+    target_link_libraries(index_${metric} PRIVATE
+        vfs_hierarchy
+        workload_generator
+    )
+endforeach()
+
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
 
 add_executable(vfs_lab
