@@ -87,7 +87,7 @@ int main(int argc, char** argv) {
 
     try {
         auto seed = argc > 1 ? parse<std::uint64_t>(argv[1]) : 42;
-        array_sequence<std::size_t> sizes{1000, 10000, 100000};
+        array_sequence<std::size_t> sizes{1000, 10000, 100000, 1000000};
         if (argc > 2) {
             sizes = array_sequence<std::size_t>(argc - 2);
             for (int i = 2; i < argc; ++i) sizes[i - 2] = parse<std::size_t>(argv[i]);

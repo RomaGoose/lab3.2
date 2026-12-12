@@ -1,5 +1,8 @@
 set positional-arguments
 
+plot_venv := ".cache/plot-venv"
+plot_python := plot_venv + "/bin/python"
+
 [private]
 default:
     @just --list
@@ -10,6 +13,7 @@ alias rd := run-debug
 alias rr := run-release
 alias td := test-debug
 alias tr := test-release
+alias pl := plot
 alias clang := compile-commands
 
 compile-commands:
@@ -37,3 +41,10 @@ test-release: build-release
 
 bench *args: build-release
     @bash benchmarks/run.sh "$@"
+
+plot *args:
+    @if ! {{plot_python}} -c 'import matplotlib' 2>/dev/null; then \
+        python3 -m venv {{plot_venv}} && \
+        {{plot_python}} -m pip install matplotlib; \
+    fi
+    {{plot_python}} benchmarks/plot.py "$@"
