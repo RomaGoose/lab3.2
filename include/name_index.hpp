@@ -15,6 +15,11 @@ using inode_id = std::size_t;
 
 namespace name_index_detail {
 
+template<class D>
+concept has_capacity = requires(const D& map) {
+    map.capacity();
+};
+
 struct indexed_inode {
     inode_id id = 0;
 };
@@ -34,7 +39,7 @@ class name_index {
         void add(const std::string& key, inode_id id);
         bool remove(const std::string& key, inode_id id);
 
-        std::size_t capacity() const requires requires(const D& d) { d.capacity(); };
+        std::size_t capacity() const requires name_index_detail::has_capacity<D>;
 
         array_sequence<inode_id> find_exact(const std::string& key) const;
         array_sequence<inode_id> find_prefix(const std::string& prefix) const;
@@ -79,7 +84,7 @@ bool name_index<D>::remove(const std::string& key, inode_id id) {
 }
 
 template<dictionary D>
-std::size_t name_index<D>::capacity() const requires requires(const D& d) { d.capacity(); } {
+std::size_t name_index<D>::capacity() const requires name_index_detail::has_capacity<D> {
 
     return entries.capacity();
 }

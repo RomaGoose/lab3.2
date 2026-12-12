@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QDrag>
 #include <QDragEnterEvent>
 #include <QInputDialog>
@@ -21,6 +22,7 @@
 #include <QPersistentModelIndex>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScreen>
 #include <QSet>
 #include <QSignalBlocker>
 #include <QSplitter>
@@ -204,58 +206,115 @@ QTreeWidgetItem* vfs_window::file_tree::destination_item(const QDropEvent& event
 vfs_window::vfs_window() {
 
     setWindowTitle(QStringLiteral("Виртуальная файловая система"));
-    resize(960, 540);
+    resize(QSize(1240, 800).boundedTo(screen()->availableSize() * 0.92));
+    auto* splitter = new QSplitter(Qt::Vertical);
+    splitter->setStyleSheet(QStringLiteral(R"(
+        QLabel#current_path, QLabel#preview_title, QLabel#search_title {
+            font-weight: bold;
+        }
+        QLineEdit, QComboBox, QPushButton {
+            min-height: 28px;
+        }
+        QLineEdit {
+            padding: 0 6px;
+        }
+        QPushButton {
+            padding: 0 12px;
+        }
+        QPushButton#search_button {
+            background: palette(highlight);
+            color: palette(highlighted-text);
+            border: 1px solid palette(highlight);
+            border-radius: 4px;
+            font-weight: bold;
+        }
+        QPushButton#search_button:hover, QPushButton#search_button:focus {
+            border-color: palette(text);
+        }
+        QPushButton#search_button:pressed {
+            background: palette(text);
+            color: palette(base);
+        }
+        QTreeWidget::item, QListWidget::item {
+            padding: 3px 5px;
+        }
+        QHeaderView::section {
+            padding: 5px;
+        }
+    )"));
 
-    auto* content = new QWidget(this);
+    auto* content = new QWidget;
     auto* layout = new QVBoxLayout(content);
-    auto* demo_controls = new QHBoxLayout;
-    mode_selector = new QComboBox(content);
+    layout->setContentsMargins(16, 12, 16, 6);
+    layout->setSpacing(10);
+    auto* toolbar = new QHBoxLayout;
+    current_path = new QLabel;
+    current_path->setObjectName("current_path");
+    current_path->setTextFormat(Qt::PlainText);
+    current_path->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    current_path->setWordWrap(true);
+    current_path->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    mode_selector = new QComboBox;
     mode_selector->setObjectName("file_system");
     mode_selector->addItem(QStringLiteral("Ручная ВФС"));
     mode_selector->addItem(QStringLiteral("Демонстрационная ВФС"));
-    auto* generate_button = new QPushButton(QStringLiteral("Создать демодерево…"), content);
-    demo_controls->addWidget(mode_selector, 1);
-    demo_controls->addWidget(generate_button);
-    layout->addLayout(demo_controls);
-
-    current_path = new QLabel(content);
-    current_path->setTextFormat(Qt::PlainText);
-    current_path->setWordWrap(true);
-    layout->addWidget(current_path);
+    auto* generate_button = new QPushButton(QStringLiteral("Создать демодерево…"));
+    generate_button->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Minimum);
+    toolbar->addWidget(current_path, 1);
+    toolbar->addWidget(mode_selector);
+    toolbar->addWidget(generate_button);
+    layout->addLayout(toolbar);
     add_path_input(layout);
 
     tree = new file_tree(*this, content);
     tree->setContextMenuPolicy(Qt::CustomContextMenu);
     tree->setItemDelegate(new file_row_delegate(tree));
     tree->setHeaderLabels({QStringLiteral("Виртуальное дерево"), QStringLiteral("Физический путь")});
-    tree->setColumnWidth(0, 340);
+    tree->setColumnWidth(0, width() * 3 / 10);
+    tree->setUniformRowHeights(true);
+    tree->setAlternatingRowColors(true);
     tree->setSortingEnabled(true);
     tree->sortItems(0, Qt::AscendingOrder);
     tree->installEventFilter(this);
     tree->viewport()->installEventFilter(this);
-    auto* browser = new QHBoxLayout;
-    browser->addWidget(tree, 3);
 
-    auto* details = new QVBoxLayout;
-    preview_title = new QLabel(content);
+    auto* details = new QWidget;
+    auto* detail_layout = new QVBoxLayout(details);
+    detail_layout->setContentsMargins(6, 0, 0, 0);
+    preview_title = new QLabel;
     preview_title->setObjectName("preview_title");
-    details->addWidget(preview_title);
-    preview = new QPlainTextEdit(content);
+    detail_layout->addWidget(preview_title);
+    preview = new QPlainTextEdit;
     preview->setReadOnly(true);
     preview->setLineWrapMode(QPlainTextEdit::NoWrap);
+    preview->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    preview->document()->setDocumentMargin(10);
     preview->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
-    details->addWidget(preview);
-    browser->addLayout(details, 2);
-    layout->addLayout(browser);
+    detail_layout->addWidget(preview);
+
+    auto* browser = new QSplitter(Qt::Horizontal);
+    browser->setChildrenCollapsible(false);
+    browser->addWidget(tree);
+    browser->addWidget(details);
+    browser->setSizes({720, 480});
+    layout->addWidget(browser, 1);
 
     auto* search_panel = new QWidget;
-    add_search_widgets(new QVBoxLayout(search_panel));
+    auto* search_layout = new QVBoxLayout(search_panel);
+    search_layout->setContentsMargins(16, 6, 16, 6);
+    search_layout->setSpacing(8);
+    add_search_widgets(search_layout);
 
-    auto* splitter = new QSplitter(Qt::Vertical, this);
     splitter->setChildrenCollapsible(false);
     splitter->addWidget(content);
     splitter->addWidget(search_panel);
+    splitter->setSizes({520, 240});
     setCentralWidget(splitter);
+    auto* hint = new QLabel(QStringLiteral(
+        "Правый клик — меню записи    ·    Пробел — раскрыть каталог или перейти к результату"
+    ));
+    hint->setIndent(14);
+    statusBar()->addWidget(hint);
 
     connect(mode_selector, &QComboBox::currentIndexChanged, this, &vfs_window::switch_file_system);
     connect(generate_button, &QPushButton::clicked, this, &vfs_window::generate_demo_tree);
@@ -283,7 +342,6 @@ bool vfs_window::eventFilter(QObject* watched, QEvent* event) {
     }
 
     auto* key_event = static_cast<QKeyEvent*>(event);
-    if (handle_path_key(watched, key_event->key())) return true;
     if (watched == results && key_event->key() == Qt::Key_Space) {
         auto* selected = results->currentItem();
         if (selected) open_entry(selected->data(Qt::UserRole).toULongLong());
@@ -384,6 +442,7 @@ void vfs_window::show_file_system(virtual_file_system& selected_file_system) {
 }
 
 void vfs_window::enter_selected_directory() {
+
     auto* selected = tree->currentItem();
     if (!selected) return;
 
@@ -488,6 +547,7 @@ void vfs_window::refresh_tree(inode_id selection) {
 }
 
 void vfs_window::add_children(QTreeWidgetItem* parent) {
+
     auto* children = std::get_if<directory_entries>(&entry(item_id(*parent)).contents);
     if (!children) return;
 
@@ -531,16 +591,19 @@ const inode& vfs_window::entry(inode_id id) const {
 void vfs_window::clear_preview() {
 
     preview->clear();
+    preview->setPlaceholderText(QStringLiteral("Enter — открыть файл\nS — сведения о записи"));
     preview_title->setText(QStringLiteral("Предпросмотр"));
 }
 
 void vfs_window::show_preview() {
+
     auto* selected = tree->currentItem();
     if (!selected) return;
 
     auto* path = std::get_if<std::filesystem::path>(&entry(item_id(*selected)).contents);
     if (!path) return;
 
+    preview->setPlaceholderText(QStringLiteral("Файл пуст."));
     QFile file(*path);
     preview_title->setText(QStringLiteral("Предпросмотр"));
     auto error = open_linked_file(file);
@@ -582,6 +645,7 @@ void vfs_window::show_preview() {
 }
 
 void vfs_window::show_info() {
+
     auto* selected = tree->currentItem();
     if (!selected) return;
 
@@ -613,8 +677,21 @@ void vfs_window::prepare_clipboard(clipboard_action action) {
     auto id = item_id(*selected);
     if (id == virtual_file_system::root_id) return;
 
+    if (clipboard && clipboard->action == clipboard_action::cut) {
+        for (QTreeWidgetItemIterator item(tree); *item; ++item) {
+            if (item_id(**item) != clipboard->source) continue;
+
+            (*item)->setForeground(0, {});
+            (*item)->setForeground(1, {});
+            break;
+        }
+    }
+
     clipboard = clipboard_entry{id, action};
-    refresh_tree(id);
+    if (action == clipboard_action::cut) {
+        selected->setForeground(0, Qt::gray);
+        selected->setForeground(1, Qt::gray);
+    }
 }
 
 void vfs_window::paste_entry() {
@@ -710,24 +787,12 @@ void vfs_window::rename_entry() {
     refresh_tree(id);
 }
 
-void vfs_window::move_entry() {
-
-    auto id = item_id(*tree->currentItem());
-    bool accepted = false;
-    auto path = QInputDialog::getText(
-        this, QStringLiteral("Перенести"),
-        QStringLiteral("Путь к каталогу назначения (от / или от текущего каталога)"),
-        QLineEdit::Normal, QStringLiteral("."), &accepted
-    );
-    if (!accepted) return;
-
-    auto destination = file_system->resolve(path.toStdString(), current_directory);
-    if (!destination) return show_error(destination.error());
-
-    move_to_directory(id, *destination);
-}
-
 void vfs_window::move_to_directory(inode_id id, inode_id destination) {
+
+    if (id != virtual_file_system::root_id && entry(id).parent == destination) {
+        statusBar()->showMessage(QStringLiteral("Запись уже находится в этом каталоге."), 4000);
+        return;
+    }
 
     auto result = file_system->move(id, destination);
     if (!result) return show_error(result.error());
@@ -760,6 +825,7 @@ void vfs_window::remove_entry() {
     auto result = file_system->remove(id);
     if (!result) return show_error(result.error());
     if (!file_system->at(current_directory)) current_directory = parent;
+    if (clipboard && !file_system->at(clipboard->source)) clipboard.reset();
 
     clear_search_results();
     refresh_tree(parent);

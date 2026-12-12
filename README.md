@@ -22,7 +22,7 @@ just rr
 | Debug | `just bd` | `just td` | `just rd` |
 | Release | `just br` | `just tr` | `just rr` |
 
-Повторить тесты без пересборки можно командами `ctest --test-dir build/debug --output-on-failure` и `ctest --test-dir build/release --output-on-failure`. CTest запускает проверки словарей, индексов, ВФС и генератора, а также проверяет буфер обмена и запуск окна Qt в режиме `offscreen`.
+Повторить тесты без пересборки можно командами `ctest --test-dir build/debug --output-on-failure` и `ctest --test-dir build/release --output-on-failure`. CTest запускает проверки словарей, индексов, ВФС и генератора, а также проверяет запуск окна Qt в режиме `offscreen`.
 
 ## Управление
 

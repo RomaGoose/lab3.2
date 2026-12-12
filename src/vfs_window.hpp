@@ -11,7 +11,6 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
-class QMenu;
 class QVBoxLayout;
 class QPlainTextEdit;
 class QPoint;
@@ -21,6 +20,7 @@ class QTreeWidgetItem;
 class vfs_window : public QMainWindow {
     private:
         class file_tree;
+        class path_field;
 
         enum class clipboard_action { cut, copy };
 
@@ -38,7 +38,6 @@ class vfs_window : public QMainWindow {
         QLabel* current_path;
         QTreeWidget* tree;
         QLineEdit* path_input;
-        QMenu* completions;
         QLineEdit* search_query;
         QComboBox* index_selector;
         QComboBox* search_mode;
@@ -67,8 +66,6 @@ class vfs_window : public QMainWindow {
         const inode& entry(inode_id id) const;
 
         void add_path_input(QVBoxLayout* layout);
-        void complete_path();
-        bool handle_path_key(QObject* watched, int key);
 
         void add_search_widgets(QVBoxLayout* layout);
         void run_search();

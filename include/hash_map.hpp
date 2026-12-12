@@ -12,6 +12,19 @@
 #include <type_traits>
 #include <utility>
 
+namespace hash_map_detail {
+
+template<class... Types>
+concept copy_constructible = (std::is_copy_constructible_v<Types> && ...);
+
+template<class... Types>
+concept nothrow_swappable = (std::is_nothrow_swappable_v<Types> && ...);
+
+template<class Visitor, class Key, class Value>
+concept entry_visitor = std::is_invocable_v<Visitor&, const Key&, const Value&>;
+
+}
+
 template<class Key, class Value, class Hash = std::hash<Key>,
          class KeyEqual = std::equal_to<Key>>
 class hash_map {
@@ -25,9 +38,6 @@ class hash_map {
         };
 
         using bucket = list_sequence<entry>;
-
-        static constexpr bool copyable =
-            std::is_copy_constructible_v<Hash> && std::is_copy_constructible_v<KeyEqual>;
 
         Hash hash;
         KeyEqual key_equal;
@@ -43,10 +53,11 @@ class hash_map {
         explicit hash_map(std::size_t capacity = 8, Hash hash = Hash{}, KeyEqual key_equal = KeyEqual{});
 
         hash_map(const hash_map& other)
-            requires copyable && std::is_copy_constructible_v<entry>;
-        hash_map(hash_map&& other) requires (copyable);
+            requires hash_map_detail::copy_constructible<Hash, KeyEqual, entry>;
+        hash_map(hash_map&& other)
+            requires hash_map_detail::copy_constructible<Hash, KeyEqual>;
         hash_map& operator=(hash_map other) noexcept
-            requires std::is_nothrow_swappable_v<Hash> && std::is_nothrow_swappable_v<KeyEqual>;
+            requires hash_map_detail::nothrow_swappable<Hash, KeyEqual>;
 
         std::size_t size() const noexcept;
         std::size_t capacity() const noexcept;
@@ -69,7 +80,7 @@ class hash_map {
         bool remove(const Key& key);
 
         template<class Visitor>
-            requires std::is_invocable_v<Visitor&, const Key&, const Value&>
+            requires hash_map_detail::entry_visitor<Visitor, Key, Value>
         void for_each(Visitor&& visitor) const;
 
     private:
@@ -107,7 +118,7 @@ hash_map<Key, Value, Hash, KeyEqual>::hash_map(
 
 template<class Key, class Value, class Hash, class KeyEqual>
 hash_map<Key, Value, Hash, KeyEqual>::hash_map(const hash_map& other)
-    requires copyable && std::is_copy_constructible_v<entry>
+    requires hash_map_detail::copy_constructible<Hash, KeyEqual, entry>
     : hash(other.hash), key_equal(other.key_equal), buckets(other.capacity()),
       minimum_capacity(other.minimum_capacity), entry_count(other.entry_count) {
 
@@ -120,7 +131,7 @@ hash_map<Key, Value, Hash, KeyEqual>::hash_map(const hash_map& other)
 
 template<class Key, class Value, class Hash, class KeyEqual>
 hash_map<Key, Value, Hash, KeyEqual>::hash_map(hash_map&& other)
-    requires (copyable)
+    requires hash_map_detail::copy_constructible<Hash, KeyEqual>
     : hash(other.hash), key_equal(other.key_equal), buckets(other.minimum_capacity),
       minimum_capacity(other.minimum_capacity) {
 
@@ -131,7 +142,7 @@ hash_map<Key, Value, Hash, KeyEqual>::hash_map(hash_map&& other)
 template<class Key, class Value, class Hash, class KeyEqual>
 hash_map<Key, Value, Hash, KeyEqual>&
 hash_map<Key, Value, Hash, KeyEqual>::operator=(hash_map other) noexcept
-    requires std::is_nothrow_swappable_v<Hash> && std::is_nothrow_swappable_v<KeyEqual> {
+    requires hash_map_detail::nothrow_swappable<Hash, KeyEqual> {
 
     using std::swap;
     swap(hash, other.hash);
@@ -288,7 +299,7 @@ bool hash_map<Key, Value, Hash, KeyEqual>::remove(const Key& key) {
 
 template<class Key, class Value, class Hash, class KeyEqual>
 template<class Visitor>
-    requires std::is_invocable_v<Visitor&, const Key&, const Value&>
+    requires hash_map_detail::entry_visitor<Visitor, Key, Value>
 void hash_map<Key, Value, Hash, KeyEqual>::for_each(Visitor&& visitor) const {
 
     for (const auto& chain : buckets) {
