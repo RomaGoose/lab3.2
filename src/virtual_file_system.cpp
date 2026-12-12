@@ -5,6 +5,11 @@
 
 namespace {
 
+struct inode_to_copy {
+    inode_id id;
+    std::size_t parent_index;
+};
+
 struct inode_to_remove {
     inode_id id = 0;
     std::string key;
@@ -93,9 +98,7 @@ std::expected<void, vfs_error> virtual_file_system::move(inode_id id, inode_id p
     auto destination = directory_at(parent);
     if (!destination) return std::unexpected(destination.error());
 
-    for (auto ancestor = parent; ancestor != root_id; ancestor = inodes[ancestor]->parent) {
-        if (ancestor == id) return std::unexpected(vfs_error::directory_cycle);
-    }
+    if (has_ancestor(parent, id)) return std::unexpected(vfs_error::directory_cycle);
     if ((*destination)->contains(moved_inode.name)) return std::unexpected(vfs_error::name_taken);
 
     auto& source = std::get<directory_entries>(inodes[moved_inode.parent]->contents);
@@ -104,6 +107,46 @@ std::expected<void, vfs_error> virtual_file_system::move(inode_id id, inode_id p
     moved_inode.parent = parent;
 
     return {};
+}
+
+std::expected<inode_id, vfs_error> virtual_file_system::copy(inode_id id, inode_id parent) {
+
+    auto source = editable_inode(id);
+    if (!source) return std::unexpected(source.error());
+
+    auto destination = directory_at(parent);
+    if (!destination) return std::unexpected(destination.error());
+
+    if (has_ancestor(parent, id)) return std::unexpected(vfs_error::directory_cycle);
+    if ((*destination)->contains((*source)->name)) return std::unexpected(vfs_error::name_taken);
+
+    array_sequence<inode_to_copy> subtree;
+    subtree.append(inode_to_copy{id, 0});
+    for (std::size_t i = 0; i < subtree.size(); ++i) {
+        const auto& original = *inodes[subtree[i].id];
+        if (auto* children = std::get_if<directory_entries>(&original.contents)) {
+            children->for_each([&](const std::string&, inode_id child) {
+                subtree.append(inode_to_copy{child, i});
+            });
+        } else {
+            auto checked = require_physical_file(std::get<std::filesystem::path>(original.contents));
+            if (!checked) return std::unexpected(checked.error());
+        }
+    }
+
+    for (std::size_t i = 0; i < subtree.size(); ++i) {
+        auto& pending = subtree[i];
+        const auto& original = *inodes[pending.id];
+        auto copy_parent = i == 0 ? parent : subtree[pending.parent_index].id;
+        auto& children = std::get<directory_entries>(inodes[copy_parent]->contents);
+        inode copied{original.name, copy_parent, directory_entries{}};
+        if (auto* path = std::get_if<std::filesystem::path>(&original.contents)) {
+            copied.contents = *path;
+        }
+        pending.id = insert_validated(children, std::move(copied));
+    }
+
+    return subtree[0].id;
 }
 
 std::expected<void, vfs_error> virtual_file_system::rebind(
@@ -292,12 +335,26 @@ std::expected<inode_id, vfs_error> virtual_file_system::insert(inode new_inode) 
     if (!children) return std::unexpected(children.error());
     if ((*children)->contains(new_inode.name)) return std::unexpected(vfs_error::name_taken);
 
-    inode_id id = inodes.size();
+    return insert_validated(**children, std::move(new_inode));
+}
+
+inode_id virtual_file_system::insert_validated(directory_entries& children, inode new_inode) {
+
+    auto id = inodes.size();
     inodes.append(std::make_unique<inode>(std::move(new_inode)));
     const auto& inserted_inode = *inodes[id];
-    link_entry(**children, inserted_inode.name, index_key(inserted_inode, inserted_inode.name), id);
+    link_entry(children, inserted_inode.name, index_key(inserted_inode, inserted_inode.name), id);
 
     return id;
+}
+
+bool virtual_file_system::has_ancestor(inode_id id, inode_id ancestor) const {
+
+    while (id != root_id && id != ancestor) {
+        id = inodes[id]->parent;
+    }
+
+    return id == ancestor;
 }
 
 void virtual_file_system::link_entry(

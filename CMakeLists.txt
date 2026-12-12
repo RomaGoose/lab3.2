@@ -76,6 +76,25 @@ if(BUILD_TESTING)
     include(GoogleTest)
     gtest_discover_tests(vfs_tests)
 
+    add_executable(vfs_clipboard_tests
+        tests/vfs_clipboard_test.cpp
+        src/vfs_search.cpp
+        src/vfs_window.cpp
+    )
+    target_include_directories(vfs_clipboard_tests PRIVATE src)
+    target_compile_definitions(vfs_clipboard_tests PRIVATE VFS_PROJECT_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(vfs_clipboard_tests PRIVATE
+        GTest::gtest
+        Qt6::Widgets
+        vfs_hierarchy
+        workload_generator
+    )
+    add_test(NAME vfs_clipboard_tests COMMAND vfs_clipboard_tests)
+    set_tests_properties(vfs_clipboard_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        TIMEOUT 20
+    )
+
     add_test(NAME vfs_lab_starts COMMAND vfs_lab --smoke-test)
     set_tests_properties(vfs_lab_starts PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"

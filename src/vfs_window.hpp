@@ -5,6 +5,7 @@
 #include <QMainWindow>
 
 #include <memory>
+#include <optional>
 
 class QComboBox;
 class QLabel;
@@ -13,12 +14,22 @@ class QListWidget;
 class QMenu;
 class QVBoxLayout;
 class QPlainTextEdit;
-class QPushButton;
+class QPoint;
 class QTreeWidget;
 class QTreeWidgetItem;
 
 class vfs_window : public QMainWindow {
     private:
+        class file_tree;
+
+        enum class clipboard_action { cut, copy };
+
+        struct clipboard_entry {
+            inode_id source;
+            clipboard_action action;
+        };
+
+        std::optional<clipboard_entry> clipboard;
         virtual_file_system manual_file_system;
         std::unique_ptr<virtual_file_system> demo_file_system;
         virtual_file_system* file_system = &manual_file_system;
@@ -35,12 +46,6 @@ class vfs_window : public QMainWindow {
         QLabel* search_status;
         QPlainTextEdit* preview;
         QLabel* preview_title;
-        QPushButton* create_button;
-        QPushButton* attach_button;
-        QPushButton* rebind_button;
-        QPushButton* rename_button;
-        QPushButton* move_button;
-        QPushButton* remove_button;
 
     public:
         vfs_window();
@@ -53,7 +58,7 @@ class vfs_window : public QMainWindow {
         void enter_selected_directory();
         void go_to_parent();
         void update_current_path();
-        void update_actions();
+        void show_entry_menu(const QPoint& position);
 
         void refresh_tree(inode_id selection);
         void add_children(QTreeWidgetItem* parent);
@@ -74,11 +79,15 @@ class vfs_window : public QMainWindow {
         void show_preview();
         void show_info();
 
+        void prepare_clipboard(clipboard_action action);
+        void paste_entry();
+
         void create_directory();
         void attach_file();
         void rebind_file();
         void rename_entry();
         void move_entry();
+        void move_to_directory(inode_id id, inode_id destination);
         void remove_entry();
         void show_error(vfs_error error);
 };

@@ -53,6 +53,7 @@ class virtual_file_system {
         );
         [[nodiscard]] std::expected<void, vfs_error> rename(inode_id id, std::string name);
         [[nodiscard]] std::expected<void, vfs_error> move(inode_id id, inode_id parent);
+        [[nodiscard]] std::expected<inode_id, vfs_error> copy(inode_id id, inode_id parent);
         [[nodiscard]] std::expected<void, vfs_error> rebind(
             inode_id id, std::filesystem::path physical_path
         );
@@ -77,6 +78,8 @@ class virtual_file_system {
         std::expected<directory_entries*, vfs_error> directory_at(inode_id id);
         std::expected<inode*, vfs_error> editable_inode(inode_id id);
         std::expected<inode_id, vfs_error> insert(inode new_inode);
+        inode_id insert_validated(directory_entries& children, inode new_inode);
+        bool has_ancestor(inode_id id, inode_id ancestor) const;
         void link_entry(
             directory_entries& children, const std::string& name, const std::string& key, inode_id id
         );

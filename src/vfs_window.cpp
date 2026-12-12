@@ -6,14 +6,19 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QHBoxLayout>
+#include <QDrag>
+#include <QDragEnterEvent>
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QHBoxLayout>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QMouseEvent>
+#include <QPersistentModelIndex>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSet>
@@ -22,6 +27,7 @@
 #include <QStringDecoder>
 #include <QStatusBar>
 #include <QStyle>
+#include <QStyledItemDelegate>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 #include <QVariant>
@@ -32,6 +38,20 @@
 namespace {
 
 const std::filesystem::path project_directory = QString::fromUtf8(VFS_PROJECT_DIR).toStdU16String();
+
+class file_row_delegate : public QStyledItemDelegate {
+    public:
+        using QStyledItemDelegate::QStyledItemDelegate;
+
+    private:
+        void initStyleOption(QStyleOptionViewItem* option, const QModelIndex& index) const override {
+
+            QStyledItemDelegate::initStyleOption(option, index);
+            if (index.data(Qt::ForegroundRole).isValid()) {
+                option->palette.setBrush(QPalette::HighlightedText, option->palette.brush(QPalette::Text));
+            }
+        }
+};
 
 QString display_path(const std::filesystem::path& path) {
 
@@ -91,7 +111,7 @@ QString error_message(vfs_error error) {
     case vfs_error::not_a_file:
         return QStringLiteral("Указанная запись не является файлом.");
     case vfs_error::directory_cycle:
-        return QStringLiteral("Каталог нельзя перенести в себя или в один из его подкаталогов.");
+        return QStringLiteral("Каталог нельзя перенести или скопировать в себя или в свой подкаталог.");
     case vfs_error::path_not_found:
         return QStringLiteral("Указанный виртуальный путь не найден.");
     case vfs_error::invalid_physical_file:
@@ -101,6 +121,84 @@ QString error_message(vfs_error error) {
     return QStringLiteral("Неизвестная ошибка ВФС.");
 }
 
+}
+
+class vfs_window::file_tree : public QTreeWidget {
+    private:
+        vfs_window& window;
+        QPersistentModelIndex drag_source;
+        std::optional<inode_id> drop_destination;
+
+    public:
+        file_tree(vfs_window& window, QWidget* parent);
+
+    private:
+        void startDrag(Qt::DropActions actions) override;
+        void dragEnterEvent(QDragEnterEvent* event) override;
+        void dragMoveEvent(QDragMoveEvent* event) override;
+        void dropEvent(QDropEvent* event) override;
+
+        QTreeWidgetItem* destination_item(const QDropEvent& event) const;
+};
+
+vfs_window::file_tree::file_tree(vfs_window& window, QWidget* parent)
+    : QTreeWidget(parent), window(window) {
+
+    setDragDropMode(QAbstractItemView::DragDrop);
+}
+
+void vfs_window::file_tree::startDrag(Qt::DropActions) {
+
+    auto* source = currentItem();
+    if (!source || !(source->flags() & Qt::ItemIsDragEnabled)) return;
+
+    auto id = item_id(*source);
+    drag_source = indexFromItem(source);
+    drop_destination.reset();
+    auto* drag = new QDrag(this);
+    auto* mime = new QMimeData;
+    mime->setData(QStringLiteral("application/x-vfs-entry"), {});
+    drag->setMimeData(mime);
+    auto icon_size = style()->pixelMetric(QStyle::PM_SmallIconSize);
+    drag->setPixmap(source->icon(0).pixmap(icon_size));
+    auto action = drag->exec(Qt::MoveAction);
+    drag_source = QModelIndex{};
+
+    if (action == Qt::MoveAction && drop_destination) {
+        window.move_to_directory(id, *drop_destination);
+    }
+}
+
+void vfs_window::file_tree::dragEnterEvent(QDragEnterEvent* event) {
+
+    event->setAccepted(event->source() == this && drag_source.isValid());
+}
+
+void vfs_window::file_tree::dragMoveEvent(QDragMoveEvent* event) {
+
+    event->setAccepted(destination_item(*event) != nullptr);
+}
+
+void vfs_window::file_tree::dropEvent(QDropEvent* event) {
+
+    auto* target = destination_item(*event);
+    if (!target) {
+        event->ignore();
+        return;
+    }
+
+    drop_destination = item_id(*target);
+    event->acceptProposedAction();
+}
+
+QTreeWidgetItem* vfs_window::file_tree::destination_item(const QDropEvent& event) const {
+    if (event.source() != this || !drag_source.isValid()) return nullptr;
+
+    auto* target = itemAt(event.position().toPoint());
+    if (!target || target == itemFromIndex(drag_source)->parent()) return nullptr;
+    if (!(target->flags() & Qt::ItemIsDropEnabled)) return nullptr;
+
+    return target;
 }
 
 vfs_window::vfs_window() {
@@ -120,28 +218,15 @@ vfs_window::vfs_window() {
     demo_controls->addWidget(generate_button);
     layout->addLayout(demo_controls);
 
-    auto* actions = new QHBoxLayout;
-    create_button = new QPushButton(QStringLiteral("Создать каталог"), content);
-    attach_button = new QPushButton(QStringLiteral("Прикрепить файл"), content);
-    rebind_button = new QPushButton(QStringLiteral("Перепривязать файл"), content);
-    rename_button = new QPushButton(QStringLiteral("Переименовать"), content);
-    move_button = new QPushButton(QStringLiteral("Перенести"), content);
-    remove_button = new QPushButton(QStringLiteral("Удалить"), content);
-    actions->addWidget(create_button);
-    actions->addWidget(attach_button);
-    actions->addWidget(rebind_button);
-    actions->addWidget(rename_button);
-    actions->addWidget(move_button);
-    actions->addWidget(remove_button);
-    layout->addLayout(actions);
-
     current_path = new QLabel(content);
     current_path->setTextFormat(Qt::PlainText);
     current_path->setWordWrap(true);
     layout->addWidget(current_path);
     add_path_input(layout);
 
-    tree = new QTreeWidget(content);
+    tree = new file_tree(*this, content);
+    tree->setContextMenuPolicy(Qt::CustomContextMenu);
+    tree->setItemDelegate(new file_row_delegate(tree));
     tree->setHeaderLabels({QStringLiteral("Виртуальное дерево"), QStringLiteral("Физический путь")});
     tree->setColumnWidth(0, 340);
     tree->setSortingEnabled(true);
@@ -174,16 +259,8 @@ vfs_window::vfs_window() {
 
     connect(mode_selector, &QComboBox::currentIndexChanged, this, &vfs_window::switch_file_system);
     connect(generate_button, &QPushButton::clicked, this, &vfs_window::generate_demo_tree);
-    connect(create_button, &QPushButton::clicked, this, &vfs_window::create_directory);
-    connect(attach_button, &QPushButton::clicked, this, &vfs_window::attach_file);
-    connect(rebind_button, &QPushButton::clicked, this, &vfs_window::rebind_file);
-    connect(rename_button, &QPushButton::clicked, this, &vfs_window::rename_entry);
-    connect(move_button, &QPushButton::clicked, this, &vfs_window::move_entry);
-    connect(remove_button, &QPushButton::clicked, this, &vfs_window::remove_entry);
-    connect(tree, &QTreeWidget::currentItemChanged, this, [this] {
-        clear_preview();
-        update_actions();
-    });
+    connect(tree, &QTreeWidget::currentItemChanged, this, &vfs_window::clear_preview);
+    connect(tree, &QTreeWidget::customContextMenuRequested, this, &vfs_window::show_entry_menu);
 
     refresh_tree(current_directory);
 }
@@ -213,6 +290,19 @@ bool vfs_window::eventFilter(QObject* watched, QEvent* event) {
         return true;
     }
     if (watched != tree) return QMainWindow::eventFilter(watched, event);
+    if (key_event->modifiers() == Qt::ControlModifier) {
+        switch (key_event->key()) {
+        case Qt::Key_X:
+            prepare_clipboard(clipboard_action::cut);
+            return true;
+        case Qt::Key_C:
+            prepare_clipboard(clipboard_action::copy);
+            return true;
+        case Qt::Key_V:
+            paste_entry();
+            return true;
+        }
+    }
 
     switch (key_event->key()) {
     case Qt::Key_Return:
@@ -285,6 +375,7 @@ void vfs_window::generate_demo_tree() {
 void vfs_window::show_file_system(virtual_file_system& selected_file_system) {
 
     clear_search_results();
+    clipboard.reset();
     tree->clear();
     file_system = &selected_file_system;
     current_directory = virtual_file_system::root_id;
@@ -322,19 +413,41 @@ void vfs_window::update_current_path() {
     );
 }
 
-void vfs_window::update_actions() {
+void vfs_window::show_entry_menu(const QPoint& position) {
 
-    auto* selected = tree->currentItem();
-    auto directory = selected && std::holds_alternative<directory_entries>(
-        entry(item_id(*selected)).contents
-    );
-    auto editable = selected && item_id(*selected) != virtual_file_system::root_id;
-    create_button->setEnabled(directory);
-    attach_button->setEnabled(directory);
-    rename_button->setEnabled(editable);
-    move_button->setEnabled(editable);
-    remove_button->setEnabled(editable);
-    rebind_button->setEnabled(editable && !directory);
+    auto* selected = tree->itemAt(position);
+    if (!selected) return;
+
+    tree->setCurrentItem(selected);
+    auto id = item_id(*selected);
+    auto directory = std::holds_alternative<directory_entries>(entry(id).contents);
+    QMenu menu(tree);
+
+    if (directory) {
+        menu.addAction(QStringLiteral("Создать каталог"), this, &vfs_window::create_directory);
+        menu.addAction(QStringLiteral("Прикрепить файл"), this, &vfs_window::attach_file);
+        menu.addAction(QStringLiteral("Вставить"), this, &vfs_window::paste_entry)
+            ->setEnabled(clipboard.has_value());
+    } else {
+        menu.addAction(QStringLiteral("Перепривязать файл"), this, &vfs_window::rebind_file);
+    }
+
+    if (id != virtual_file_system::root_id) {
+        menu.addSeparator();
+        menu.addAction(QStringLiteral("Вырезать"), this, [this] {
+
+            prepare_clipboard(clipboard_action::cut);
+        });
+        menu.addAction(QStringLiteral("Копировать"), this, [this] {
+
+            prepare_clipboard(clipboard_action::copy);
+        });
+        menu.addAction(QStringLiteral("Перенести"), this, &vfs_window::move_entry);
+        menu.addAction(QStringLiteral("Переименовать"), this, &vfs_window::rename_entry);
+        menu.addAction(QStringLiteral("Удалить"), this, &vfs_window::remove_entry);
+    }
+
+    menu.exec(tree->viewport()->mapToGlobal(position));
 }
 
 void vfs_window::refresh_tree(inode_id selection) {
@@ -351,6 +464,7 @@ void vfs_window::refresh_tree(inode_id selection) {
     auto name = current_directory == virtual_file_system::root_id
         ? QStringLiteral("/")
         : QString::fromStdString(entry(current_directory).name);
+    root->setFlags(root->flags() & ~Qt::ItemIsDragEnabled);
     root->setText(0, name);
     root->setIcon(0, style()->standardIcon(QStyle::SP_DirIcon));
     root->setData(0, Qt::UserRole, QVariant::fromValue<qulonglong>(current_directory));
@@ -362,6 +476,10 @@ void vfs_window::refresh_tree(inode_id selection) {
         auto id = item_id(**item);
         if (expanded.contains(id)) (*item)->setExpanded(true);
         if (id == selection) selected = *item;
+        if (clipboard && clipboard->action == clipboard_action::cut && clipboard->source == id) {
+            (*item)->setForeground(0, Qt::gray);
+            (*item)->setForeground(1, Qt::gray);
+        }
     }
 
     path_input->clear();
@@ -382,6 +500,7 @@ void vfs_window::add_children(QTreeWidgetItem* parent) {
         );
         child->setData(0, Qt::UserRole, QVariant::fromValue<qulonglong>(child_id));
         if (physical_path) {
+            child->setFlags(child->flags() & ~Qt::ItemIsDropEnabled);
             child->setText(1, display_path(*physical_path));
         } else {
             add_children(child);
@@ -486,6 +605,39 @@ void vfs_window::show_info() {
     preview->setPlainText(text);
 }
 
+void vfs_window::prepare_clipboard(clipboard_action action) {
+
+    auto* selected = tree->currentItem();
+    if (!selected) return;
+
+    auto id = item_id(*selected);
+    if (id == virtual_file_system::root_id) return;
+
+    clipboard = clipboard_entry{id, action};
+    refresh_tree(id);
+}
+
+void vfs_window::paste_entry() {
+
+    auto* selected = tree->currentItem();
+    if (!selected || !clipboard) return;
+
+    auto destination = item_id(*selected);
+    if (!std::holds_alternative<directory_entries>(entry(destination).contents)) return;
+
+    auto id = clipboard->source;
+    if (clipboard->action == clipboard_action::cut) {
+        move_to_directory(id, destination);
+        return;
+    }
+
+    auto copy = file_system->copy(id, destination);
+    if (!copy) return show_error(copy.error());
+
+    clear_search_results();
+    refresh_tree(*copy);
+}
+
 void vfs_window::create_directory() {
 
     auto parent = item_id(*tree->currentItem());
@@ -572,12 +724,20 @@ void vfs_window::move_entry() {
     auto destination = file_system->resolve(path.toStdString(), current_directory);
     if (!destination) return show_error(destination.error());
 
-    auto result = file_system->move(id, *destination);
+    move_to_directory(id, *destination);
+}
+
+void vfs_window::move_to_directory(inode_id id, inode_id destination) {
+
+    auto result = file_system->move(id, destination);
     if (!result) return show_error(result.error());
 
     clear_search_results();
+    if (clipboard && clipboard->action == clipboard_action::cut && clipboard->source == id) {
+        clipboard.reset();
+    }
     refresh_tree(id);
-    auto destination_path = QString::fromStdString(file_system->full_path(*destination).value());
+    auto destination_path = QString::fromStdString(file_system->full_path(destination).value());
     statusBar()->showMessage(QStringLiteral("Запись перенесена в «%1».").arg(destination_path), 4000);
 }
 

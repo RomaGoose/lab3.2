@@ -611,3 +611,52 @@ TEST(virtual_file_system_test, reports_not_a_directory_when_completing_inside_fi
     EXPECT_EQ(hierarchy.complete_path("/main.cpp/child"),
               std::unexpected(vfs_error::not_a_directory));
 }
+
+TEST(virtual_file_system_test, copies_directory_subtree_with_new_indexed_inodes) {
+
+    virtual_file_system hierarchy;
+    auto source = hierarchy.create_directory(hierarchy.root_id, "src").value();
+    auto destination = hierarchy.create_directory(hierarchy.root_id, "backup").value();
+    auto nested = hierarchy.create_directory(source, "nested").value();
+    auto original = hierarchy.attach_file(nested, "main.cpp", __FILE__).value();
+
+    auto copied = hierarchy.copy(source, destination);
+    ASSERT_TRUE(copied);
+    auto copied_file = hierarchy.resolve("/backup/src/nested/main.cpp");
+    ASSERT_TRUE(copied_file);
+    EXPECT_NE(*copied, source);
+    EXPECT_NE(*copied_file, original);
+    EXPECT_EQ(hierarchy.resolve("/src/nested/main.cpp"), original);
+    auto copied_entry = hierarchy.at(*copied_file).value();
+    auto original_entry = hierarchy.at(original).value();
+    EXPECT_EQ(
+        std::get<std::filesystem::path>(copied_entry.get().contents),
+        std::get<std::filesystem::path>(original_entry.get().contents)
+    );
+    expect_exact(hierarchy, "src/", {source, *copied});
+    expect_exact(hierarchy, "main.cpp", {original, *copied_file});
+}
+
+TEST(virtual_file_system_test, rejects_copy_into_descendant) {
+
+    virtual_file_system hierarchy;
+    auto source = hierarchy.create_directory(hierarchy.root_id, "src").value();
+    auto nested = hierarchy.create_directory(source, "nested").value();
+
+    EXPECT_EQ(hierarchy.copy(source, nested), std::unexpected(vfs_error::directory_cycle));
+    expect_exact(hierarchy, "src/", {source});
+}
+
+TEST_F(physical_file_test, rejects_entire_copy_when_nested_physical_file_disappears) {
+
+    virtual_file_system hierarchy;
+    auto source = hierarchy.create_directory(hierarchy.root_id, "src").value();
+    auto destination = hierarchy.create_directory(hierarchy.root_id, "backup").value();
+    auto nested = hierarchy.create_directory(source, "nested").value();
+    auto original = hierarchy.attach_file(nested, "main.cpp", original_file).value();
+    ASSERT_TRUE(std::filesystem::remove(original_file));
+
+    EXPECT_EQ(hierarchy.copy(source, destination), std::unexpected(vfs_error::invalid_physical_file));
+    EXPECT_EQ(hierarchy.resolve("/backup/src"), std::unexpected(vfs_error::path_not_found));
+    expect_exact(hierarchy, "main.cpp", {original});
+}
