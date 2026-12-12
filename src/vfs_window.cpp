@@ -3,6 +3,7 @@
 #include "workload_generator.hpp"
 
 #include <QComboBox>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -12,16 +13,21 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QMouseEvent>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSet>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QStringDecoder>
 #include <QStatusBar>
 #include <QStyle>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 #include <QVariant>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace {
 
@@ -53,6 +59,18 @@ std::expected<std::unique_ptr<virtual_file_system>, vfs_error> make_demo_file_sy
     }
 
     return demo;
+}
+
+QString open_linked_file(QFile& file) {
+
+    QFileInfo info(file);
+    if (!info.exists()) return QStringLiteral("Файл недоступен. Физический файл не найден.");
+    if (!info.isFile()) return QStringLiteral("Файл недоступен. По этому пути нет обычного файла.");
+    if (!file.open(QIODevice::ReadOnly)) {
+        return QStringLiteral("Файл недоступен. %1").arg(file.errorString());
+    }
+
+    return {};
 }
 
 QString error_message(vfs_error error) {
@@ -129,7 +147,21 @@ vfs_window::vfs_window() {
     tree->setSortingEnabled(true);
     tree->sortItems(0, Qt::AscendingOrder);
     tree->installEventFilter(this);
-    layout->addWidget(tree);
+    tree->viewport()->installEventFilter(this);
+    auto* browser = new QHBoxLayout;
+    browser->addWidget(tree, 3);
+
+    auto* details = new QVBoxLayout;
+    preview_title = new QLabel(content);
+    preview_title->setObjectName("preview_title");
+    details->addWidget(preview_title);
+    preview = new QPlainTextEdit(content);
+    preview->setReadOnly(true);
+    preview->setLineWrapMode(QPlainTextEdit::NoWrap);
+    preview->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+    details->addWidget(preview);
+    browser->addLayout(details, 2);
+    layout->addLayout(browser);
 
     auto* search_panel = new QWidget;
     add_search_widgets(new QVBoxLayout(search_panel));
@@ -148,12 +180,27 @@ vfs_window::vfs_window() {
     connect(rename_button, &QPushButton::clicked, this, &vfs_window::rename_entry);
     connect(move_button, &QPushButton::clicked, this, &vfs_window::move_entry);
     connect(remove_button, &QPushButton::clicked, this, &vfs_window::remove_entry);
-    connect(tree, &QTreeWidget::currentItemChanged, this, &vfs_window::update_actions);
+    connect(tree, &QTreeWidget::currentItemChanged, this, [this] {
+        clear_preview();
+        update_actions();
+    });
 
     refresh_tree(current_directory);
 }
 
 bool vfs_window::eventFilter(QObject* watched, QEvent* event) {
+
+    if (watched == tree->viewport() && event->type() == QEvent::MouseButtonDblClick) {
+        auto* mouse_event = static_cast<QMouseEvent*>(event);
+        auto* item = tree->itemAt(mouse_event->position().toPoint());
+        if (mouse_event->button() == Qt::LeftButton && item &&
+            std::holds_alternative<std::filesystem::path>(entry(item_id(*item)).contents)) {
+            tree->setCurrentItem(item);
+            show_preview();
+            return true;
+        }
+    }
+
     if (event->type() != QEvent::KeyPress) {
         return QMainWindow::eventFilter(watched, event);
     }
@@ -168,6 +215,14 @@ bool vfs_window::eventFilter(QObject* watched, QEvent* event) {
     if (watched != tree) return QMainWindow::eventFilter(watched, event);
 
     switch (key_event->key()) {
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        show_preview();
+        return true;
+    case Qt::Key_S:
+        if (key_event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) break;
+        show_info();
+        return true;
     case Qt::Key_Space:
         if (auto* selected = tree->currentItem()) {
             if (std::holds_alternative<directory_entries>(entry(item_id(*selected)).contents)) {
@@ -181,9 +236,9 @@ bool vfs_window::eventFilter(QObject* watched, QEvent* event) {
     case Qt::Key_Left:
         go_to_parent();
         return true;
-    default:
-        return QMainWindow::eventFilter(watched, event);
     }
+
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void vfs_window::switch_file_system(int index) {
@@ -354,6 +409,83 @@ const inode& vfs_window::entry(inode_id id) const {
     return file_system->at(id).value().get();
 }
 
+void vfs_window::clear_preview() {
+
+    preview->clear();
+    preview_title->setText(QStringLiteral("Предпросмотр"));
+}
+
+void vfs_window::show_preview() {
+    auto* selected = tree->currentItem();
+    if (!selected) return;
+
+    auto* path = std::get_if<std::filesystem::path>(&entry(item_id(*selected)).contents);
+    if (!path) return;
+
+    QFile file(*path);
+    preview_title->setText(QStringLiteral("Предпросмотр"));
+    auto error = open_linked_file(file);
+    if (!error.isEmpty()) return preview->setPlainText(error);
+
+    auto bytes = file.read(64 * 1024);
+    if (file.error() != QFileDevice::NoError) {
+        preview->setPlainText(QStringLiteral("Ошибка чтения. %1").arg(file.errorString()));
+        return;
+    }
+
+    auto clipped = !file.atEnd();
+    QStringDecoder decoder(QStringDecoder::Utf8, clipped ? QStringConverter::Flag::Default
+                                                          : QStringConverter::Flag::Stateless);
+    QString text = decoder(bytes);
+    auto has_binary_control = std::ranges::any_of(bytes, [](unsigned char byte) {
+        return byte < 32 && byte != '\t' && byte != '\r' && byte != '\n';
+    });
+    if (has_binary_control || decoder.hasError()) {
+        preview->setPlainText(QStringLiteral("Двоичный файл или текст в кодировке, отличной от UTF-8."));
+        return;
+    }
+
+    text.replace("\r\n", "\n");
+    text.replace('\r', '\n');
+    auto height = preview->viewport()->height() - 2 * preview->document()->documentMargin();
+    auto line_limit = std::max(0, qFloor(height / preview->fontMetrics().height()));
+    qsizetype end = 0;
+    for (auto line = 0; line < line_limit && end < text.size(); ++line) {
+        auto newline = text.indexOf('\n', end);
+        end = newline == -1 ? text.size() : newline + 1;
+    }
+
+    clipped = clipped || end < text.size();
+    preview_title->setText(clipped ? QStringLiteral("Показано только начало") : QStringLiteral("Предпросмотр"));
+    text.truncate(end);
+    if (text.endsWith('\n')) text.chop(1);
+    preview->setPlainText(text);
+}
+
+void vfs_window::show_info() {
+    auto* selected = tree->currentItem();
+    if (!selected) return;
+
+    auto id = item_id(*selected);
+    auto path = QString::fromStdString(file_system->full_path(id).value());
+    auto text = QStringLiteral("Виртуальный путь — %1").arg(path);
+    preview_title->setText(QStringLiteral("Сведения"));
+    const auto& contents = entry(id).contents;
+    if (auto* children = std::get_if<directory_entries>(&contents)) {
+        text += QStringLiteral("\nЧисло детей — %1").arg(children->size());
+        preview->setPlainText(text);
+        return;
+    }
+
+    const auto& physical_path = std::get<std::filesystem::path>(contents);
+
+    text += QStringLiteral("\nФизический путь — %1\n").arg(display_path(physical_path));
+    QFile file(physical_path);
+    auto error = open_linked_file(file);
+    text += error.isEmpty() ? QStringLiteral("Размер — %1 байт").arg(file.size()) : error;
+    preview->setPlainText(text);
+}
+
 void vfs_window::create_directory() {
 
     auto parent = item_id(*tree->currentItem());
@@ -403,6 +535,7 @@ void vfs_window::rebind_file() {
     auto result = file_system->rebind(id, physical_path.toStdU16String());
     if (!result) return show_error(result.error());
 
+    clear_preview();
     selected->setText(1, display_path(std::get<std::filesystem::path>(entry(id).contents)));
     statusBar()->showMessage(QStringLiteral("Файл перепривязан."), 4000);
     tree->setFocus();

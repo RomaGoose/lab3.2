@@ -12,6 +12,7 @@ class QLineEdit;
 class QListWidget;
 class QMenu;
 class QVBoxLayout;
+class QPlainTextEdit;
 class QPushButton;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -32,6 +33,8 @@ class vfs_window : public QMainWindow {
         QComboBox* search_mode;
         QListWidget* results;
         QLabel* search_status;
+        QPlainTextEdit* preview;
+        QLabel* preview_title;
         QPushButton* create_button;
         QPushButton* attach_button;
         QPushButton* rebind_button;
@@ -66,6 +69,10 @@ class vfs_window : public QMainWindow {
         void run_search();
         void clear_search_results();
         void open_entry(inode_id id);
+
+        void clear_preview();
+        void show_preview();
+        void show_info();
 
         void create_directory();
         void attach_file();
